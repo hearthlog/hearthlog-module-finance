@@ -1,6 +1,6 @@
 <script lang="ts">
     import { untrack } from "svelte";
-    import { EndlessList, type EndlessBlock, type EndlessPosition, type EndlessTarget, type EndlessView } from "@hearthlog/sdk/endless";
+    import { EndlessList, type EndlessBehavior, type EndlessBlock, type EndlessPosition, type EndlessTarget, type EndlessView } from "@hearthlog/sdk/endless";
     import { monthAxis, monthKeyOf, nearestKey } from "@hearthlog/sdk/axis";
     import { MONTH_SPAN, type MonthBounds, type TimelineShow } from "../../finance/timeline.js";
     import MonthSection from "./MonthSection.svelte";
@@ -90,13 +90,13 @@
         return month === monthKeyOf(today) ? todayTarget : monthTarget(month);
     });
 
-    export function scrollToMonth(month: string, behavior: ScrollBehavior = "auto"): void {
+    export function scrollToMonth(month: string, behavior: EndlessBehavior = "auto"): void {
         const key = nearestKey(axis, month);
         if (key === monthKeyOf(today) && key !== month) scrollToToday(behavior);
         else list?.scrollTo(monthTarget(key), behavior);
     }
 
-    export function scrollToToday(behavior: ScrollBehavior = "auto"): void {
+    export function scrollToToday(behavior: EndlessBehavior = "auto"): void {
         list?.scrollTo(todayTarget, behavior);
     }
 
