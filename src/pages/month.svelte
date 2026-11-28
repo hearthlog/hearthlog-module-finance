@@ -18,6 +18,7 @@
     import { clampMonth, monthBounds, monthWindow, parseShow, showsKind, type TimelineKind, type TimelineShow } from "../finance/timeline.js";
     import { queryDatabase } from "@hearthlog/sdk/data";
     import { monthKeyOf, shiftMonthKey } from "@hearthlog/sdk/axis";
+    import type { EndlessBehavior } from "@hearthlog/sdk/endless";
     import { PageHeader } from "@hearthlog/sdk/ui";
     import { RouteTabs } from "@hearthlog/sdk/ui";
     import { MonthNavigator } from "@hearthlog/sdk/ui";
@@ -157,7 +158,7 @@
             }
         } else if ((previous.year !== next.year || previous.month !== next.month) && anchor !== visibleMonth) {
             // A real navigation to another month while the views are open.
-            void tick().then(() => goToMonth(anchor));
+            void tick().then(() => goToMonth(anchor, "auto"));
         }
     }
 
@@ -220,7 +221,8 @@
 
     $effect(() => () => clearTimeout(addressTimer));
 
-    function goToMonth(month: string, behavior: ScrollBehavior = "auto"): void {
+    /** The month buttons, keys and picker race the list there; an address change just opens there. */
+    function goToMonth(month: string, behavior: EndlessBehavior = "fast-forward"): void {
         const key = clampMonth(month, bounds);
         // The label follows at once; a view that is still opening opens there.
         followVisible({ month: key, date: key === todayMonth ? today : `${key}-01` });
