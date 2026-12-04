@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "org.stor.finance",
   "package": "@hearthlog/module-finance",
-  "version": "1.7.3",
+  "version": "1.8.0",
   "compatibility": {
     "moduleApi": 1
   },
@@ -78,6 +78,7 @@
     "category-pick"
   ],
   "attention": "./src/attention.ts",
+  "mcp": "./src/mcp/index.ts",
   "server": {
     "entry": "./src/server/index.ts",
     "routes": [
