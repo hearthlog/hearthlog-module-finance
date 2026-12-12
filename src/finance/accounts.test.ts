@@ -153,3 +153,16 @@ describe('an arranged overdraft', () => {
         expect(overviewOf([account], [linked({})], NOW).breakdown).toBe('1 by email · overdraft counted');
     });
 });
+
+describe('mails that wait on the user', () => {
+    it('count warnings and mails not understood, not ones Finance reads now', async () => {
+        const { mailWaits } = await import('./accounts.js');
+        const known = 'A Air Bank message Finance does not know yet';
+        expect(mailWaits({ mail_kind: 'unread', status: 'open', from_address: 'Air Bank<info@airbank.cz>', subject: 'Mimořádný výpis je tu', body_text: '', reason: known })).toBe(false);
+        expect(mailWaits({ mail_kind: 'unread', status: 'open', from_address: 'pohledavky@airbank.cz', subject: 'Dlužíte nám na svém kontokorentu', body_text: '', reason: known })).toBe(true);
+        expect(mailWaits({ mail_kind: 'unread', status: 'open', from_address: 'Air Bank<info@airbank.cz>', subject: 'Něco nového', body_text: '', reason: known })).toBe(true);
+        expect(mailWaits({ mail_kind: 'alert', status: 'open' })).toBe(true);
+        expect(mailWaits({ mail_kind: 'alert', status: 'dismissed' })).toBe(false);
+        expect(mailWaits({ mail_kind: 'notice', status: 'open' })).toBe(false);
+    });
+});

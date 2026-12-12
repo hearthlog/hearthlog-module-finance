@@ -167,8 +167,8 @@ export const ENTITY_DEFINITIONS: EntityDefinition[] = [
         ],
     },
     {
-        // A forwarded mail Finance set aside: one it could not read (shown as it came, never guessed), or the
-        // mailbox's forwarding confirmation, whose code the linking step shows. Keeps the text, never the raw mail.
+        // A forwarded mail Finance set aside: one it could not read (shown as it came, never guessed), a bank's
+        // warning, a newsletter, or the mailbox's forwarding confirmation, whose code the linking step shows. Keeps the text, never the raw mail.
         name: "bank_mail",
         feature: "finance",
         displayName: "Bank mail",
@@ -178,7 +178,8 @@ export const ENTITY_DEFINITIONS: EntityDefinition[] = [
             { name: "integration_id", type: "string", payloadKey: "integration_id", default: "" },
             { name: "connection_id", type: "string", payloadKey: "connection_id", default: "" },
             { name: "bank", type: "string", payloadKey: "bank", default: "" },
-            // `unread` or `confirmation`.
+            // `unread` (not understood), `alert` (the bank warns about money owed), `notice` (nothing for Finance, kept
+            // dismissed) or `confirmation`.
             { name: "mail_kind", type: "string", payloadKey: "mail_kind", required: true },
             // `open` until the user enters the row, dismisses it, or (confirmation) the link works.
             { name: "status", type: "string", payloadKey: "status", default: "open" },

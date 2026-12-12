@@ -1,6 +1,22 @@
 /** Small helpers for reading the table-heavy HTML banks send. */
 
-const NAMED: Record<string, string> = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const NAMED: Record<string, string> = {
+    nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", shy: '', zwnj: '', zwj: '',
+    ndash: '–', mdash: '—', hellip: '…', bdquo: '„', ldquo: '“', rdquo: '”', sbquo: '‚', lsquo: '‘', rsquo: '’',
+    laquo: '«', raquo: '»', euro: '€', copy: '©', reg: '®', trade: '™', times: '×', deg: '°', middot: '·', bull: '•',
+};
+
+/** Accented letters by name, as Czech banks write them: "&aacute;" is "a" with U+0301, "&ecaron;" "e" with U+030C. */
+const MARKS: Record<string, string> = {
+    acute: '\u0301', grave: '\u0300', circ: '\u0302', tilde: '\u0303', uml: '\u0308', ring: '\u030a', caron: '\u030c', cedil: '\u0327',
+};
+
+function namedEntity(name: string): string | undefined {
+    const plain = NAMED[name.toLowerCase()];
+    if (plain !== undefined) return plain;
+    const letter = name.match(/^([a-zA-Z])(acute|grave|circ|tilde|uml|ring|caron|cedil)$/);
+    return letter ? (letter[1] + MARKS[letter[2]]).normalize('NFC') : undefined;
+}
 
 export function decodeEntities(text: string): string {
     return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, code: string) => {
@@ -8,7 +24,7 @@ export function decodeEntities(text: string): string {
             const n = code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
             return Number.isFinite(n) ? String.fromCodePoint(n) : all;
         }
-        return NAMED[code.toLowerCase()] ?? all;
+        return namedEntity(code) ?? all;
     });
 }
 

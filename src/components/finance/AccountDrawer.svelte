@@ -6,6 +6,7 @@
     import { Button, CommandConfirmDialog, CommandDrawer, CommandOnly, DataValue } from "@hearthlog/sdk/ui";
     import type { Asset, BankConnection, BankMail } from "../../data/assets.js";
     import { ago, kindLong, QUIET_DAYS, type AccountSummary } from "../../finance/accounts.js";
+    import { noticeOfStoredMail } from "../../finance/bank-parsers/notices.js";
     import { acceptBalanceGap, setOverdraft, unlinkAsset } from "../../finance/account-commands.js";
     import { parseFloor } from "../../finance/floor.js";
     import { PROVIDER_LABELS } from "../../finance/banks.js";
@@ -30,7 +31,7 @@
         account: AccountSummary | null;
         asset: Asset | null;
         connection: BankConnection | null;
-        /** This bank's mails Finance could not read, still open. */
+        /** This bank's open mails: ones Finance could not read, and the bank's warnings. */
         mails?: BankMail[];
         /** Every asset, to place a statement's rows. */
         assets?: Asset[];
@@ -52,6 +53,14 @@
     const toReview = $derived(rows.filter((row) => row.review === "new").length);
     const monthStart = $derived(today ? format(startOfMonth(parseISO(today)), "yyyy-MM-dd") : "");
     const monthEnd = $derived(today ? format(endOfMonth(parseISO(today)), "yyyy-MM-dd") : "");
+    /** Mails set aside before Finance learned to read them: balance notices, newsletters, order receipts. */
+    const sorted = $derived(mails.map((mail) => ({ mail, notice: mail.mail_kind === "unread" ? noticeOfStoredMail(mail) : null })));
+    const understood = $derived(sorted.filter(({ notice }) => notice && notice.kind !== "alert").map(({ mail }) => mail));
+    const unread = $derived(sorted.filter(({ mail, notice }) => mail.mail_kind === "unread" && !notice).map(({ mail }) => mail));
+    /** The bank's warnings, older ones (set aside before Finance knew them) shown with what they say now. */
+    const alerts = $derived(sorted
+        .filter(({ mail, notice }) => mail.mail_kind === "alert" || notice?.kind === "alert")
+        .map(({ mail, notice }) => (notice?.kind === "alert" ? { ...mail, mail_kind: "alert", reason: notice.reason } : mail)));
     const gap = $derived(account?.state === "gap" ? Number(asset?.issue_amount) || 0 : 0);
     const day = (value: string | null | undefined, pattern = "d MMM yyyy") => (value ? format(parseISO(value.replace(" ", "T")), pattern) : "");
 
@@ -127,6 +136,20 @@
         }
     }
 
+    async function dismissUnderstood(): Promise<void> {
+        busy = true;
+        try {
+            for (const mail of understood) {
+                await executeLocalCommand({ id: crypto.randomUUID(), type: "BANK_MAIL_UPDATED", timestamp: Date.now(), payload: { id: mail.id, status: "dismissed" } } satisfies UpdateBankMailEvent);
+            }
+        } catch (error) {
+            console.error("[AccountDrawer] Dismiss failed", error);
+            notify.error("The emails could not be dismissed");
+        } finally {
+            busy = false;
+        }
+    }
+
     async function commitOverdraft(input: HTMLInputElement): Promise<void> {
         const current = account?.overdraft ?? 0;
         const value = input.value.trim() === "" ? 0 : parseFloor(input.value);
@@ -190,7 +213,9 @@
                     </div>
                 </section>
             {:else if account.state === "unread"}
-                <p class="note warn">{mails.length || 1} {mails.length > 1 ? "emails" : "email"} from {bankName} could not be read. Each is kept as it came: enter the row by hand from it, or dismiss it as not a payment. Nothing is guessed.</p>
+                {#if unread.length}
+                    <p class="note warn">{unread.length} {unread.length > 1 ? "emails" : "email"} from {bankName} could not be read. Each is kept as it came: enter the row by hand from it, or dismiss it as not a payment. Nothing is guessed.</p>
+                {/if}
             {:else if account.state === "quiet"}
                 <p class="note warn">Nothing from {bankName} since {day(asset?.synced_at, "d MMM")}. Usually forwarding broke, or the account simply was not used. Check the balance to be sure.</p>
             {:else if account.state === "limit"}
@@ -205,24 +230,43 @@
                 <p class="note negative">{connection?.last_error || "The provider reported an error."}</p>
             {/if}
 
-            {#if mails.length}
-                <section class="group" aria-label="Emails not understood">
-                    <div class="group-head"><h3>Emails not understood</h3><span>{mails.length}</span></div>
+            {#snippet mailRow(mail: BankMail)}
+                <div class="mail">
+                    <div class="line">
+                        <button type="button" class="mail-open" class:alert={mail.mail_kind === "alert"} aria-expanded={openMailId === mail.id} onclick={() => (openMailId = openMailId === mail.id ? null : mail.id)}>
+                            <span class="line-name">{mail.subject || "No subject"}</span>
+                            <small>{day(mail.received_at, "d MMM HH:mm")} · {mail.reason}</small>
+                        </button>
+                        <CommandOnly><Button size="sm" variant="secondary" onclick={() => dismiss(mail)}>Dismiss</Button></CommandOnly>
+                    </div>
+                    {#if openMailId === mail.id}<pre class="mail-text">{mail.body_text}</pre>{/if}
+                </div>
+            {/snippet}
+
+            {#if alerts.length}
+                <section class="group" aria-label="Warnings from the bank">
+                    <div class="group-head"><h3>Warnings from {bankName}</h3><span>{alerts.length}</span></div>
+                    <p class="note negative">{bankName} wrote about money owed or an overdraft. Nothing was booked from it; check the account at {bankName}, then dismiss the warning.</p>
                     <div class="card list">
-                        {#each mails as mail (mail.id)}
-                            <div class="mail">
-                                <div class="line">
-                                    <button type="button" class="mail-open" aria-expanded={openMailId === mail.id} onclick={() => (openMailId = openMailId === mail.id ? null : mail.id)}>
-                                        <span class="line-name">{mail.subject || "No subject"}</span>
-                                        <small>{day(mail.received_at, "d MMM HH:mm")} · {mail.reason}</small>
-                                    </button>
-                                    <CommandOnly><Button size="sm" variant="secondary" onclick={() => dismiss(mail)}>Dismiss</Button></CommandOnly>
-                                </div>
-                                {#if openMailId === mail.id}<pre class="mail-text">{mail.body_text}</pre>{/if}
-                            </div>
-                        {/each}
+                        {#each alerts as mail (mail.id)}{@render mailRow(mail)}{/each}
                     </div>
                 </section>
+            {/if}
+
+            {#if unread.length}
+                <section class="group" aria-label="Emails not understood">
+                    <div class="group-head"><h3>Emails not understood</h3><span>{unread.length}</span></div>
+                    <div class="card list">
+                        {#each unread as mail (mail.id)}{@render mailRow(mail)}{/each}
+                    </div>
+                </section>
+            {/if}
+
+            {#if understood.length}
+                <div class="card understood">
+                    <span class="why">{understood.length} older {understood.length === 1 ? "email" : "emails"} from {bankName} that Finance reads now: balance notices, newsletters and order receipts. New ones are handled as they come.</span>
+                    <CommandOnly><Button size="sm" variant="secondary" disabled={busy} onclick={dismissUnderstood}>Dismiss {understood.length === 1 ? "it" : "all"}</Button></CommandOnly>
+                </div>
             {/if}
 
             <section class="group" aria-label="This month">
@@ -250,7 +294,7 @@
                         <div class="kv"><span>Emails from</span><b>{account.bank?.senderDomain ?? "the bank"} <small>· signature checked</small></b></div>
                         <div class="kv"><span>Forwarded to</span><b>{connection?.address || "Not set up yet"}</b></div>
                         <div class="kv"><span>Usually arrive</span><b>With every payment <small>· warn after {QUIET_DAYS} quiet days</small></b></div>
-                        <div class="kv"><span>Emails not understood</span><b>{mails.length || "None"}</b></div>
+                        <div class="kv"><span>Emails not understood</span><b>{unread.length || "None"}</b></div>
                         <div class="kv"><span>Rows since</span><b>{day(connection?.rows_since) || "The first email"}</b></div>
                     {:else}
                         <div class="kv"><span>Bank</span><b>{bankName}</b></div>
@@ -359,6 +403,8 @@
     .mail .line { border-top: 0; }
     .mail-open { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; padding: 8px 0; border: 0; background: transparent; text-align: left; color: inherit; }
     .mail-open small { font-size: 12px; color: var(--stor-warning); }
+    .mail-open.alert small { color: var(--stor-negative); }
+    .understood { flex-direction: row; align-items: center; gap: 12px; justify-content: space-between; padding: 10px 12px; }
     .mail-text { max-height: 16rem; overflow: auto; margin: 0 0 12px; padding: 10px; border-radius: 10px; background: var(--stor-surface-muted); font: 12px/17px var(--stor-font-sans, inherit); white-space: pre-wrap; }
     .empty { margin: 0; padding: 14px 0; font-size: 13px; color: var(--stor-muted-text); }
     :global(.unlink) { color: var(--stor-negative) !important; }

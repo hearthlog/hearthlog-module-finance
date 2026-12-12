@@ -209,7 +209,7 @@
     account={openAccount}
     asset={openAsset}
     connection={connections.find((connection) => connection.id === openAsset?.connection_id) ?? null}
-    mails={mails.filter((mail) => mail.mail_kind === "unread" && !!openAsset && mail.connection_id === openAsset.connection_id)}
+    mails={mails.filter((mail) => (mail.mail_kind === "unread" || mail.mail_kind === "alert") && !!openAsset && mail.connection_id === openAsset.connection_id)}
     {assets}
     {today}
     {now}
