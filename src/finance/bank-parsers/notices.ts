@@ -5,7 +5,8 @@
  * text). They are tried before the payment parsers: a ČSOB balance notice is a "Moje info" mail too.
  *
  * Written from the banks' real notices of Nov–Dec 2026:
- * - ČSOB "Moje info - Zůstatek na účtu": one block per account, booked ("Aktuální") and available balance.
+ * - ČSOB "Moje info - Zůstatek na účtu": one block per account, booked ("Aktuální", followed) and available
+ *   ("Disponibilní", shown; it already includes any arranged overdraft or credit limit).
  * - Česká spořitelna "Váš zůstatek na účtu N": one sentence, the available balance, the number without its bank code.
  * - Air Bank "Váš dostupný zůstatek na účtu …": one sentence, the available balance without the overdraft.
  */
@@ -19,6 +20,11 @@ export interface BalanceCheck {
     currency: string;
     /** Which balance it is, in the words the payment parsers use: 'after booking' (ČSOB) or 'available'. */
     balanceKind: string;
+    /**
+     * The available balance, when the notice states it apart from `balance` (ČSOB "Disponibilní"): the one the account
+     * shows. `balance` stays the one the bank's payment mails state, so a gap compares like with like.
+     */
+    available?: number;
     /** Local time the bank names, "YYYY-MM-DDTHH:MM", as the payment parsers record it. */
     at: string;
 }
@@ -101,16 +107,21 @@ const csob: NoticeReader = {
             const head = block.match(/^dne (\d{1,2}\.\d{1,2}\.\d{4}) (\d{1,2}:\d{2})(?::\d{2})? je na Vašem účtu číslo (\S+)/);
             if (!head) continue;
             const account = block.match(/Účet\s+(\d[\d-]*\/\d{4})/)?.[1] ?? head[3];
-            // The booked balance, as ČSOB's payment notices state it; the available one only when that is missing.
-            const booked = block.match(new RegExp(`Aktuální zůstatek\\s*${AMOUNT}`));
-            const available = block.match(new RegExp(`Disponibilní zůstatek\\s*${AMOUNT}`));
-            const stated = booked ?? available;
-            const value = stated ? money(`${stated[1]} ${stated[2]}`) : null;
+            // Booked is followed, as ČSOB's payment mails state it; available is what the account shows.
+            const bookedMatch = block.match(new RegExp(`Aktuální zůstatek\\s*${AMOUNT}`));
+            const availableMatch = block.match(new RegExp(`Disponibilní zůstatek\\s*${AMOUNT}`));
+            const booked = bookedMatch ? money(`${bookedMatch[1]} ${bookedMatch[2]}`) : null;
+            const available = availableMatch ? money(`${availableMatch[1]} ${availableMatch[2]}`) : null;
             const at = localAt(head[1], head[2]);
-            if (!value || !at) continue;
-            checks.push({ account, balance: value.amount, currency: value.currency, balanceKind: booked ? 'after booking' : 'available', at });
+            if (!at || (!booked && !available)) continue;
+            if (booked) {
+                checks.push({ account, balance: booked.amount, currency: booked.currency, balanceKind: 'available', at, ...(available ? { available: available.amount } : {}) });
+            } else if (available) {
+                // No booked figure to follow: the available one is shown, and followed, alone.
+                checks.push({ account, balance: available.amount, currency: available.currency, balanceKind: 'available', at });
+            }
         }
-        return { kind: 'balance', reader: 'csob-balance@1', bank: this.bank, checks };
+        return { kind: 'balance', reader: 'csob-balance@2', bank: this.bank, checks };
     },
 };
 

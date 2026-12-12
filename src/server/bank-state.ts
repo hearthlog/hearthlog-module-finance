@@ -10,6 +10,12 @@ export interface AccountChain {
     balance: number;
     /** When that balance applied, ISO. A mail about an earlier moment never moves the balance back. */
     at: string;
+    /**
+     * The balance the account shows, when it is not the one followed: ČSOB states the available balance only in its
+     * daily notice and the booked one in each payment mail, so `balance` follows booked (exact gaps) while this shows
+     * available, moved by each payment until the next notice. Absent for banks whose mails state one balance.
+     */
+    shown?: number;
 }
 
 export interface BankStateStore {

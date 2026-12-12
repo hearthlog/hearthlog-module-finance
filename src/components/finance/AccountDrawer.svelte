@@ -319,6 +319,9 @@
                             /><small>Kč</small></span>
                         </CommandOnly>
                     </div>
+                    {#if account.bank?.id === "csob"}
+                        <p class="kv-note">ČSOB's available balance already includes any arranged overdraft or credit limit, so leave this empty for ČSOB accounts.</p>
+                    {/if}
                     <div class="kv"><span>Counts in Available now</span><b>{account.frozen ? `Yes, as of ${day(asset?.synced_at, "d MMM")}` : "Yes"}{account.overdraft > 0 ? " · with the overdraft" : ""}</b></div>
                 </div>
             </section>
@@ -404,6 +407,7 @@
     .mail-open { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; padding: 8px 0; border: 0; background: transparent; text-align: left; color: inherit; }
     .mail-open small { font-size: 12px; color: var(--stor-warning); }
     .mail-open.alert small { color: var(--stor-negative); }
+    .kv-note { margin: 0; padding: 0 0 8px; font-size: 12px; line-height: 16px; color: var(--stor-muted-text); }
     .understood { flex-direction: row; align-items: center; gap: 12px; justify-content: space-between; padding: 10px 12px; }
     .mail-text { max-height: 16rem; overflow: auto; margin: 0 0 12px; padding: 10px; border-radius: 10px; background: var(--stor-surface-muted); font: 12px/17px var(--stor-font-sans, inherit); white-space: pre-wrap; }
     .empty { margin: 0; padding: 14px 0; font-size: 13px; color: var(--stor-muted-text); }

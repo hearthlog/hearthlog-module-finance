@@ -1,6 +1,6 @@
 /**
- * Finance MCP tools: curated read-only domain queries backed directly by
- * Finance's SQLite repositories (`ReadModelSession`).
+ * Finance MCP tools: curated domain queries backed directly by Finance's SQLite repositories (`ReadModelSession`),
+ * and one write tool, `finance_account_balance`, to correct what a linked account shows.
  */
 
 import { defineMcpModule, defineMcpTool, Type } from '@hearthlog/sdk/mcp';
@@ -164,6 +164,49 @@ export default defineMcpModule({
                 const today = isoToday(ctx.now, input.today);
                 const transactions = await repos.transactions.getPastDueTransactions(today);
                 return { today, count: transactions.length, transactions };
+            },
+        }),
+
+        defineMcpTool({
+            name: 'account_balance',
+            readOnly: false,
+            description: 'Correct what one Finance account shows: set its balance (and which balance it is), or clear its unexplained-gap flag. '
+                + 'The bank-mail handler keeps following its own balance, so the next bank mail or daily notice sets the balance again. '
+                + 'Use dryRun to preview. Find account ids with finance_assets.',
+            inputSchema: Type.Object({
+                accountId: Type.String({ description: 'The asset id, as finance_assets lists it.' }),
+                amount: Type.Optional(Type.Number({ description: 'The balance to show, in the account currency.' })),
+                balanceType: Type.Optional(Type.String({ description: 'Which balance it is, e.g. "available" or "after booking". Defaults to "available" when amount is set.' })),
+                clearGap: Type.Optional(Type.Boolean({ description: 'Clear the unexplained-gap flag (the gap stays unexplained in the rows).' })),
+                dryRun: Type.Optional(Type.Boolean({ description: 'Preview the event without writing it.' })),
+            }),
+            async execute(input, ctx) {
+                const repos = createRepositories(ctx.session);
+                const account = (await repos.assets.getAssets()).find((asset) => asset.id === input.accountId);
+                if (!account) throw new Error(`No Finance account "${input.accountId}".`);
+                if (input.amount === undefined && !input.clearGap) throw new Error('Nothing to change: give amount, clearGap, or both.');
+                if (input.amount !== undefined && !Number.isFinite(input.amount)) throw new Error('amount must be a finite number.');
+
+                const payload: Record<string, unknown> = { id: account.id };
+                if (input.amount !== undefined) {
+                    payload.amount = Math.round(input.amount * 100) / 100;
+                    payload.balance_type = input.balanceType ?? 'available';
+                    payload.synced_at = ctx.now.toISOString();
+                }
+                if (input.clearGap) {
+                    payload.sync_issue = '';
+                    payload.issue_amount = 0;
+                }
+                const commit = await ctx.commitEvents(
+                    [{ id: crypto.randomUUID(), type: 'ASSET_UPDATED', timestamp: ctx.now.getTime(), payload }],
+                    { dryRun: input.dryRun, label: `Correct the balance of "${account.name}"` },
+                );
+                return {
+                    account: { id: account.id, name: account.name },
+                    before: { amount: account.amount, balance_type: account.balance_type, sync_issue: account.sync_issue, issue_amount: account.issue_amount },
+                    change: payload,
+                    ...commit,
+                };
             },
         }),
     ],
