@@ -176,6 +176,9 @@ async function recordPayment(context: BankMailContext, bank: BankInfo, parsed: P
     const late = chain !== null && earlier(at, chain.at);
     const balance = late ? null : stated !== null ? stated : round2((chain?.balance ?? 0) + amount);
     const gap = !late && stated !== null && chain !== null ? round2(stated - (chain.balance + amount)) : 0;
+    // Where the account shows another balance than the one followed (ČSOB: available, from the daily notice), the
+    // payment moves it by as much as the followed balance moved, gap included; the next notice sets it again.
+    const shown = balance !== null && chain?.shown !== undefined ? round2(chain.shown + (balance - chain.balance)) : null;
 
     const connectionId = await connectionIdFor(integration.id, bank.id);
     const assetId = await assetIdFor(integration.id, key);
@@ -188,10 +191,10 @@ async function recordPayment(context: BankMailContext, bank: BankInfo, parsed: P
     const accountChanged = chain === null || balance !== null || gap !== 0;
     if (accountChanged) await upsert(integration, 'asset', assetId, mailKey, now, (base) => {
         const balanceFields = balance === null ? {} : {
-            amount: balance,
+            amount: shown ?? balance,
             synced_at: nowIso,
             balance_source: stated !== null ? 'bank' : 'derived',
-            balance_type: stated !== null ? (parsed.balanceKind ?? '') : 'derived',
+            balance_type: shown !== null ? 'available' : stated !== null ? (parsed.balanceKind ?? '') : 'derived',
         };
         const gapFields = gap !== 0 ? { sync_issue: 'balance_gap', issue_amount: gap } : {};
         if (base !== undefined) return { type: 'ASSET_UPDATED', payload: { ...balanceFields, ...gapFields } };
@@ -237,7 +240,7 @@ async function recordPayment(context: BankMailContext, bank: BankInfo, parsed: P
         // Already there (a statement brought it first): the user's edits stay; only the bank's own text is refreshed.
         : { type: 'TRANSACTION_UPDATED', payload: { bank_text: bankText.slice(0, 500) } });
 
-    if (balance !== null) await store.writeChain(key, { balance, at });
+    if (balance !== null) await store.writeChain(key, { balance, at, ...(shown !== null ? { shown } : {}) });
     return { kind: 'payment', transactionId, assetId, gap };
 }
 
@@ -282,7 +285,8 @@ async function recordBalances(context: BankMailContext, bank: BankInfo, checks: 
         if (earlier(check.at, chain.at)) continue;
         const gap = round2(check.balance - chain.balance);
         const assetId = await assetIdFor(integration.id, account.key);
-        const balanceFields = { amount: check.balance, synced_at: nowIso, balance_source: 'bank', balance_type: check.balanceKind };
+        // The account shows the available balance when the notice states it apart (ČSOB); the gap compares the followed one.
+        const balanceFields = { amount: check.available ?? check.balance, synced_at: nowIso, balance_source: 'bank', balance_type: check.balanceKind };
         const gapFields = gap !== 0 ? { sync_issue: 'balance_gap', issue_amount: gap } : {};
         await upsert(integration, 'asset', assetId, mailKey, now, (base) => base !== undefined
             ? { type: 'ASSET_UPDATED', payload: { ...balanceFields, ...gapFields } }
@@ -302,7 +306,7 @@ async function recordBalances(context: BankMailContext, bank: BankInfo, checks: 
                 },
             });
         if (gap !== 0) gaps.push({ assetId, gap });
-        await store.writeChain(account.key, { balance: check.balance, at: check.at });
+        await store.writeChain(account.key, { balance: check.balance, at: check.at, ...(check.available !== undefined ? { shown: check.available } : {}) });
     }
     if (checked) await touchConnection(context, bank, connectionId, mailKey, null);
     return { kind: 'balance', checked, gaps, untracked };

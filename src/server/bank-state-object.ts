@@ -19,6 +19,9 @@ export class FinanceBankState extends DurableObject<unknown> {
             CREATE TABLE IF NOT EXISTS eb_pending (state TEXT PRIMARY KEY, value TEXT NOT NULL, created_at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS eb_sessions (connection_id TEXT PRIMARY KEY, value TEXT NOT NULL);
         `);
+        // Added in 1.9.1: the shown (available) balance where it differs from the followed one.
+        const columns = this.ctx.storage.sql.exec<{ name: string }>('PRAGMA table_info(chains)').toArray().map((row) => row.name);
+        if (!columns.includes('shown')) this.ctx.storage.sql.exec('ALTER TABLE chains ADD COLUMN shown REAL');
         this.ready = true;
     }
 
@@ -37,15 +40,16 @@ export class FinanceBankState extends DurableObject<unknown> {
 
     async readChain(account: string): Promise<AccountChain | null> {
         this.schema();
-        const row = this.ctx.storage.sql.exec<{ balance: number; at: string }>('SELECT balance, at FROM chains WHERE account = ?', account).toArray()[0];
-        return row ? { balance: Number(row.balance), at: String(row.at) } : null;
+        const row = this.ctx.storage.sql.exec<{ balance: number; at: string; shown: number | null }>('SELECT balance, at, shown FROM chains WHERE account = ?', account).toArray()[0];
+        if (!row) return null;
+        return { balance: Number(row.balance), at: String(row.at), ...(row.shown === null || row.shown === undefined ? {} : { shown: Number(row.shown) }) };
     }
 
     async writeChain(account: string, chain: AccountChain): Promise<void> {
         this.schema();
         this.ctx.storage.sql.exec(
-            'INSERT INTO chains (account, balance, at) VALUES (?, ?, ?) ON CONFLICT(account) DO UPDATE SET balance = excluded.balance, at = excluded.at',
-            account, chain.balance, chain.at,
+            'INSERT INTO chains (account, balance, at, shown) VALUES (?, ?, ?, ?) ON CONFLICT(account) DO UPDATE SET balance = excluded.balance, at = excluded.at, shown = excluded.shown',
+            account, chain.balance, chain.at, chain.shown ?? null,
         );
     }
 

@@ -238,9 +238,16 @@ describe('balance notices', () => {
         expect([...ledger.events.keys()].filter((key) => key.startsWith('transaction:'))).toHaveLength(rowsBefore);
         expect([...ledger.events.keys()].filter((key) => key.startsWith('bank_mail:'))).toHaveLength(0);
         const assetId = first.kind === 'payment' ? first.assetId : '';
-        expect(ledger.state(`asset:${assetId}`)).toMatchObject({ amount: 2749.5, balance_type: 'after booking' });
+        // ČSOB: the account shows the available balance ("Disponibilní"); the booked one is followed, and matched.
+        expect(ledger.state(`asset:${assetId}`)).toMatchObject({ amount: 52749.5, balance_type: 'available' });
         expect(ledger.state(`asset:${assetId}`).sync_issue).toBeUndefined();
-        expect(store.chains.get('CZ8303000000000123456702')).toEqual({ balance: 2749.5, at: '2026-11-14T10:00' });
+        expect(store.chains.get('CZ8303000000000123456702')).toEqual({ balance: 2749.5, at: '2026-11-14T10:00', shown: 52749.5 });
+
+        // The next payment mail states only the booked balance: the shown one moves by as much, until the next notice.
+        const next = await run(ledger, store, csobVariant('after-notice', '-249,50 CZK', '+2=C2=A0500,00 CZK').replace('Fri, 13 Nov 2026 09:10:00', 'Sun, 15 Nov 2026 09:10:00'), 'csob.cz', NOW + 2 * 86_400_000);
+        expect(next).toMatchObject({ kind: 'payment', gap: 0 });
+        expect(ledger.state(`asset:${assetId}`)).toMatchObject({ amount: 52500, balance_type: 'available' });
+        expect(store.chains.get('CZ8303000000000123456702')).toMatchObject({ balance: 2500, shown: 52500 });
     });
 
     it('put a difference on the account as a gap, as a payment mail would', async () => {

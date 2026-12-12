@@ -4,7 +4,7 @@ import { noticeOfStoredMail, readNotice } from './notices.js';
 /** Texts shaped like the banks' notices (Nov–Dec 2026), with made-up numbers. */
 
 describe('ČSOB notices', () => {
-    it('read every account of a balance notice, with the booked balance', () => {
+    it('read every account of a balance notice: booked to follow, available to show', () => {
         const text = [
             'Dobrý den,',
             'dne 7.12.2026 10:00:10 je na Vašem účtu číslo 111111111 následující zůstatek.',
@@ -14,9 +14,9 @@ describe('ČSOB notices', () => {
             'Přejeme příjemný den.',
         ].join('\n');
         expect(readNotice('csob.cz', { subject: 'Moje info - Zůstatek na účtu', from: 'ČSOB <noreply@csob.cz>', text })).toEqual({
-            kind: 'balance', reader: 'csob-balance@1', bank: 'ČSOB', checks: [
-                { account: '111111111/0300', balance: -99999.43, currency: 'CZK', balanceKind: 'after booking', at: '2026-12-07T10:00' },
-                { account: '222222222/0300', balance: 1500, currency: 'CZK', balanceKind: 'after booking', at: '2026-12-07T10:00' },
+            kind: 'balance', reader: 'csob-balance@2', bank: 'ČSOB', checks: [
+                { account: '111111111/0300', balance: -99999.43, available: 0.57, currency: 'CZK', balanceKind: 'available', at: '2026-12-07T10:00' },
+                { account: '222222222/0300', balance: 1500, available: 1500, currency: 'CZK', balanceKind: 'available', at: '2026-12-07T10:00' },
             ],
         });
     });

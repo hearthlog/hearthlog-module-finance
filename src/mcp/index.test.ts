@@ -106,4 +106,28 @@ describe('finance MCP tools', () => {
         expect(budgets.plans[0]!.expense_total).toBe(25_000);
         expect(budgets.selectedPlan.expenseItems[0]!.name).toBe('Rent');
     });
+
+    it("corrects one account's balance through a single undoable event, and refuses an unknown account", async () => {
+        const tool = financeMcp.tools.find((entry) => entry.name === 'account_balance')!;
+        expect(tool.readOnly).toBe(false);
+        const committed: Array<{ events: unknown[]; options: unknown }> = [];
+        const ctx = {
+            ...createFixture(),
+            mode: 'write' as const,
+            async commitEvents(events: unknown[], options: unknown) {
+                committed.push({ events, options });
+                return { dryRun: false, committed: true, logId: 'l1', actionId: 'act', eventCount: events.length, eventIds: [], headVersion: 1 };
+            },
+            gatewayFetch: async () => new Response(null),
+        };
+        const result = (await tool.execute({ accountId: 'a1', amount: 38357.164, clearGap: true }, ctx as never)) as { before: { amount: number } };
+        expect(result.before.amount).toBe(50_000);
+        expect(committed).toHaveLength(1);
+        expect(committed[0]!.events).toMatchObject([{
+            type: 'ASSET_UPDATED',
+            payload: { id: 'a1', amount: 38357.16, balance_type: 'available', sync_issue: '', issue_amount: 0, synced_at: '2026-12-04T12:00:00.000Z' },
+        }]);
+        await expect(tool.execute({ accountId: 'a2', amount: 1 }, ctx as never)).rejects.toThrow('No Finance account');
+        await expect(tool.execute({ accountId: 'a1' }, ctx as never)).rejects.toThrow('Nothing to change');
+    });
 });
