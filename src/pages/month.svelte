@@ -785,7 +785,7 @@
             categoryActuals={view.categoryActuals}
         />
     {:else}
-        <div class="flex min-h-0 flex-1 flex-col gap-2 px-2.5 pt-1 pb-2 sm:gap-3 sm:px-3 sm:pb-3 lg:grid lg:grid-cols-[minmax(0,1fr)_316px] lg:gap-4">
+        <div class="flex min-h-0 flex-1 flex-col gap-2 px-2.5 pt-1 pb-2 md:pt-0 sm:gap-3 sm:px-3 sm:pb-3 lg:grid lg:grid-cols-[minmax(0,1fr)_316px] lg:gap-4">
             <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2 sm:gap-3">
                 <!-- Phones keep these figures in the Outlook sheet behind the top bar's figure. -->
                 <div class="hidden md:contents">

@@ -453,15 +453,15 @@
 {/snippet}
 
 {#if plans.length === 0}
-    <section class="stor-panel mx-2.5 mt-3 flex min-h-80 flex-col items-center justify-center px-6 py-12 text-center sm:mx-3">
+    <section class="stor-panel mx-2.5 mt-3 md:mt-0 flex min-h-80 flex-col items-center justify-center px-6 py-12 text-center sm:mx-3">
         <div class="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--stor-accent-soft)] text-2xl font-semibold text-[var(--stor-accent-strong)]">+</div>
         <h2 class="mt-4 text-lg font-semibold text-[var(--stor-ink)]">Plan your budget &amp; recurring bills</h2>
         <p class="mt-2 max-w-md text-sm leading-6 text-[var(--stor-muted-text)]">Create a baseline scenario for expected income and expenses. Toggle recurring rules to auto-populate upcoming rows onto your Cash Flow timeline.</p>
         <CommandOnly><Button class="mt-5" onclick={() => planDrawerMode = "create"}><IconPlus class="h-4 w-4" /> Create first plan</Button></CommandOnly>
     </section>
 {:else if selectedPlan}
-    <div class="min-h-0 flex-1 overflow-y-auto p-2.5 pb-24 sm:p-3 lg:pb-6">
-        <div class="mx-auto max-w-6xl space-y-4">
+    <div class="min-h-0 flex-1 overflow-y-auto p-2.5 pb-24 sm:p-3 md:pt-0 lg:pb-6">
+        <div class="space-y-4">
             <!-- Desktop Scenario Pills + Actions -->
             <div class="hidden flex-wrap items-center justify-between gap-2 md:flex">
                 <div class="flex flex-wrap items-center gap-2">
