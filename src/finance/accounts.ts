@@ -7,6 +7,7 @@
 import { differenceInCalendarDays, differenceInMinutes, format, parseISO } from 'date-fns';
 import { formatAmount } from '@hearthlog/sdk/format';
 import { bankInfo, type BankInfo, type BankProvider } from './banks.js';
+import { noticeOfStoredMail } from './bank-parsers/notices.js';
 
 /** The asset fields this reads; the generated row type has them all. */
 export interface AccountAsset {
@@ -267,16 +268,31 @@ export interface AccountMail {
     connection_id?: string | null;
     mail_kind: string;
     status?: string | null;
+    from_address?: string | null;
+    subject?: string | null;
+    body_text?: string | null;
+    reason?: string | null;
+}
+
+/** An open mail that waits on the user: one not understood (and not one Finance reads now), or a bank's warning. */
+export function mailWaits(mail: AccountMail): boolean {
+    if ((mail.status ?? 'open') !== 'open') return false;
+    if (mail.mail_kind === 'alert') return true;
+    if (mail.mail_kind !== 'unread') return false;
+    const notice = noticeOfStoredMail(mail);
+    return notice === null || notice.kind === 'alert';
 }
 
 /**
- * Open mails Finance could not read belong to a bank, not to one account (it could not tell which). They show on the
- * bank's first account (the oldest), as "N emails to look at", unless that account already has a gap to explain.
+ * Open mails Finance could not read, and the bank's warnings, belong to a bank, not to one account (it could not tell
+ * which). They show on the bank's first account (the oldest), as "N emails to look at", unless that account already
+ * has a gap to explain. Mails set aside before Finance learned to read them (balance notices, newsletters) do not
+ * count: the account drawer offers to dismiss them together.
  */
 export function withUnreadMail<T extends AccountAsset>(assets: readonly T[], mails: readonly AccountMail[]): T[] {
     const unread = new Map<string, number>();
     for (const mail of mails) {
-        if (mail.mail_kind !== 'unread' || (mail.status ?? 'open') !== 'open' || !mail.connection_id) continue;
+        if (!mail.connection_id || !mailWaits(mail)) continue;
         unread.set(mail.connection_id, (unread.get(mail.connection_id) ?? 0) + 1);
     }
     const marked = new Set<string>();

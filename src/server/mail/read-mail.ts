@@ -7,8 +7,9 @@
 
 import { verifyDkim, type DkimSummary, type KeyLookup } from './dkim.js';
 import { decodeHeaderText, headerValue, parseMail, type Mail } from './mime.js';
-import { htmlToText, labelValueRows } from '../../finance/bank-parsers/html.js';
+import { decodeEntities, htmlToText, labelValueRows } from '../../finance/bank-parsers/html.js';
 import { PARSERS } from '../../finance/bank-parsers/index.js';
+import { readNotice, type BalanceCheck } from '../../finance/bank-parsers/notices.js';
 import type { BankParser, ParsedEmail, ParserInput } from '../../finance/bank-parsers/types.js';
 
 /** The text kept of a mail set aside: enough to read it, never the raw message or its attachments. */
@@ -28,6 +29,12 @@ export type MailReading = MailBase & (
     /** `verified` is false when the forwarding service's signature could not be checked; the code is shown either way. */
     | { kind: 'confirmation'; code: string; verified: boolean; reason: string }
     | { kind: 'unread'; bank: string | null; reason: string }
+    /** A balance notice: the balances it states, no payment. */
+    | { kind: 'balance'; reader: string; bank: string; checks: BalanceCheck[] }
+    /** A warning about money owed or an overdraft, kept open for the user. */
+    | { kind: 'alert'; bank: string; reason: string }
+    /** Mail with nothing for Finance (a newsletter, an order receipt, a locked statement), kept already dismissed. */
+    | { kind: 'skip'; bank: string; reason: string }
 );
 
 export interface ReadOptions {
@@ -79,7 +86,8 @@ export async function readMail(bytes: Uint8Array, options: ReadOptions = {}): Pr
     const from = decodeHeaderText(header('from') ?? '');
     const sent = header('date') ? new Date(header('date')!) : null;
     const html = mail.parts.find((part) => part.contentType === 'text/html')?.text ?? '';
-    const plain = mail.parts.find((part) => part.contentType === 'text/plain')?.text ?? '';
+    // Some banks' plain-text parts are made from their HTML and keep its entities ("m&aacute;te"): decoded here too.
+    const plain = decodeEntities(mail.parts.find((part) => part.contentType === 'text/plain')?.text ?? '');
     const text = (html ? htmlToText(html) : plain).slice(0, MAX_KEPT_TEXT);
     const base: MailBase = {
         messageId: header('message-id')?.trim() ?? null,
@@ -110,6 +118,12 @@ export async function readMail(bytes: Uint8Array, options: ReadOptions = {}): Pr
         };
     }
     const input: ParserInput = { subject, from, domain: signed, html, text: html ? htmlToText(html) : plain, rows: html ? labelValueRows(html) : [] };
+    const notice = readNotice(signed, { subject, from, text: input.text });
+    if (notice?.kind === 'balance') {
+        if (!notice.checks.length) return { ...base, kind: 'unread', bank: notice.bank, reason: `The ${notice.bank} balance notice named no balance Finance could read` };
+        return { ...base, ...notice };
+    }
+    if (notice) return { ...base, ...notice };
     const parser = PARSERS.find((candidate) => domainMatches(signed, candidate) && candidate.matches(input));
     if (!parser) {
         const bank = PARSERS.find((candidate) => domainMatches(signed, candidate))?.bank ?? null;

@@ -1,0 +1,28 @@
+Date: Sat, 14 Nov 2026 10:00:30 +0100 (CET)
+From: =?UTF-8?Q?=C4=8CSOB?= <noreply@csob.cz>
+To: someone@example.com
+Subject: =?UTF-8?Q?Moje_info_-_Z=C5=AFstatek_na_=C3=BA=C4=8Dtu?=
+Message-ID: <synthetic-csob-balance-1@example.invalid>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+<html><body>
+<p>Dobrý den,</p>
+<p>dne 14.11.2026 10:00:10 je na Vašem účtu číslo 123456702 následující zůstatek.</p>
+<div>Detail</div>
+<table>
+<tr><td>Účet</td><td>123456702/0300</td></tr>
+<tr><td>Aktuální zůstatek</td><td>+2&nbsp;749,50 CZK</td></tr>
+<tr><td>Disponibilní zůstatek</td><td>+52&nbsp;749,50 CZK</td></tr>
+</table>
+<p>dne 14.11.2026 10:00:22 je na Vašem účtu číslo 987654321 následující zůstatek.</p>
+<div>Detail</div>
+<table>
+<tr><td>Účet</td><td>987654321/0300</td></tr>
+<tr><td>Aktuální zůstatek</td><td>-1&nbsp;000,00 CZK</td></tr>
+<tr><td>Disponibilní zůstatek</td><td>+0,00 CZK</td></tr>
+</table>
+<p>Přejeme příjemný den.</p>
+<p>Vaše ČSOB</p>
+</body></html>

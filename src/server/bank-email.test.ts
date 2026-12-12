@@ -226,3 +226,78 @@ describe('Česká spořitelna notification', () => {
         expect(outcome.kind).toBe('set-aside');
     });
 });
+
+describe('balance notices', () => {
+    it('check a followed account without adding a row, and leave accounts Finance does not follow', async () => {
+        const ledger = fakeLedger();
+        const store = memoryBankState();
+        const first = await run(ledger, store, fixture('csob-payment.eml'), 'csob.cz'); // 2 749,50
+        const rowsBefore = [...ledger.events.keys()].filter((key) => key.startsWith('transaction:')).length;
+        const outcome = await run(ledger, store, fixture('csob-balance.eml'), 'csob.cz', NOW + 86_400_000);
+        expect(outcome).toEqual({ kind: 'balance', checked: 1, gaps: [], untracked: ['987654321/0300'] });
+        expect([...ledger.events.keys()].filter((key) => key.startsWith('transaction:'))).toHaveLength(rowsBefore);
+        expect([...ledger.events.keys()].filter((key) => key.startsWith('bank_mail:'))).toHaveLength(0);
+        const assetId = first.kind === 'payment' ? first.assetId : '';
+        expect(ledger.state(`asset:${assetId}`)).toMatchObject({ amount: 2749.5, balance_type: 'after booking' });
+        expect(ledger.state(`asset:${assetId}`).sync_issue).toBeUndefined();
+        expect(store.chains.get('CZ8303000000000123456702')).toEqual({ balance: 2749.5, at: '2026-11-14T10:00' });
+    });
+
+    it('put a difference on the account as a gap, as a payment mail would', async () => {
+        const ledger = fakeLedger();
+        const store = memoryBankState();
+        const first = await run(ledger, store, fixture('airbank-payment.eml'), 'airbank.cz'); // −2 236,83
+        const outcome = await run(ledger, store, fixture('airbank-balance.eml'), 'airbank.cz'); // −2 536,83
+        const assetId = first.kind === 'payment' ? first.assetId : '';
+        expect(outcome).toEqual({ kind: 'balance', checked: 1, gaps: [{ assetId, gap: -300 }], untracked: [] });
+        expect(ledger.state(`asset:${assetId}`)).toMatchObject({ amount: -2536.83, sync_issue: 'balance_gap', issue_amount: -300, balance_type: 'available' });
+    });
+
+    it('read Česká spořitelna’s number without its bank code, and never move the balance back', async () => {
+        const ledger = fakeLedger();
+        const store = memoryBankState();
+        const first = await run(ledger, store, fixture('csas-payment.eml'), 'csas.cz'); // 3 749,50
+        const assetId = first.kind === 'payment' ? first.assetId : '';
+        expect(await run(ledger, store, fixture('csas-balance.eml'), 'csas.cz')).toMatchObject({ kind: 'balance', checked: 1, gaps: [] });
+        // A notice about an earlier moment than the balance Finance has: checked, not applied.
+        const older = fixture('csas-balance.eml')
+            .replace('<synthetic-csas-balance-1@', '<synthetic-csas-balance-0@')
+            .replace('k 23.11.2026 00:45 je 3&nbsp;749,50', 'k 21.11.2026 00:45 je 9&nbsp;999,00');
+        expect(await run(ledger, store, older, 'csas.cz')).toMatchObject({ kind: 'balance', checked: 1, gaps: [] });
+        expect(ledger.state(`asset:${assetId}`)).toMatchObject({ amount: 3749.5 });
+    });
+
+    it('are not trusted without the bank’s signature', async () => {
+        const ledger = fakeLedger();
+        const outcome = await run(ledger, memoryBankState(), fixture('csob-balance.eml'), null);
+        expect(outcome.kind).toBe('set-aside');
+    });
+});
+
+describe('warnings and newsletters', () => {
+    it('keeps a bank’s warning about money owed open, with what it says is owed', async () => {
+        const ledger = fakeLedger();
+        const outcome = await run(ledger, memoryBankState(), fixture('airbank-debt.eml'), 'airbank.cz');
+        expect(outcome.kind).toBe('set-aside');
+        const mail = ledger.state(`bank_mail:${outcome.kind === 'set-aside' ? outcome.mailId : ''}`);
+        expect(mail).toMatchObject({ mail_kind: 'alert', status: 'open', bank: 'airbank', reason: 'Air Bank says you owe 100,00 Kč: Ještě máte 5 dní na zaplacení dluhu' });
+        // The plain-text part's entities are decoded in the kept text.
+        expect(mail.body_text).toContain('Celkový dluh');
+    });
+
+    it('keeps a newsletter already dismissed', async () => {
+        const ledger = fakeLedger();
+        const outcome = await run(ledger, memoryBankState(), fixture('csob-newsletter.eml'), 'csob.cz');
+        const mail = ledger.state(`bank_mail:${outcome.kind === 'set-aside' ? outcome.mailId : ''}`);
+        expect(mail).toMatchObject({ mail_kind: 'notice', status: 'dismissed', reason: 'A newsletter from ČSOB, not about your accounts' });
+    });
+});
+
+describe('balance moments', () => {
+    it('compare a bank’s Prague time with a mail’s UTC time', async () => {
+        const { balanceInstant } = await import('./bank-email.js');
+        expect(balanceInstant('2026-12-07T10:00')).toBe(Date.UTC(2026, 11, 7, 9, 0));
+        expect(balanceInstant('2026-07-07T10:00')).toBe(Date.UTC(2026, 6, 7, 8, 0));
+        expect(balanceInstant('2026-12-07T09:11:21.448Z')).toBe(Date.UTC(2026, 11, 7, 9, 11, 21, 448));
+    });
+});
