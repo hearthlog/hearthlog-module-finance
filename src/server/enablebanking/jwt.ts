@@ -14,7 +14,7 @@ export function base64url(bytes: Uint8Array): string {
 }
 
 /** PEM text to DER. Accepts real newlines or literal "\n", as .dev.vars may keep either. */
-export function pemToDer(pem: string): { der: Uint8Array; pkcs1: boolean } {
+export function pemToDer(pem: string): { der: Uint8Array<ArrayBuffer>; pkcs1: boolean } {
     const text = pem.replace(/\\n/g, '\n');
     if (!/-----BEGIN (RSA )?PRIVATE KEY-----/.test(text)) throw new Error('The private key is not a PEM private key');
     const body = text.replace(/-----[^-]+-----/g, '').replace(/[^A-Za-z0-9+/=]/g, '');
@@ -22,7 +22,7 @@ export function pemToDer(pem: string): { der: Uint8Array; pkcs1: boolean } {
 }
 
 /** A PKCS#1 RSAPrivateKey (older OpenSSL) wrapped as PKCS#8, the only form WebCrypto imports. */
-function wrapPkcs8(pkcs1: Uint8Array): Uint8Array {
+function wrapPkcs8(pkcs1: Uint8Array): Uint8Array<ArrayBuffer> {
     const octets = [0x04, ...derLength(pkcs1.length), ...pkcs1];
     const body = [0x02, 0x01, 0x00, ...RSA_ALGORITHM, ...octets];
     return new Uint8Array([0x30, ...derLength(body.length), ...body]);

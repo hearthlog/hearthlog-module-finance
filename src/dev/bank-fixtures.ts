@@ -44,8 +44,8 @@ async function run(events: Array<{ type: string }>): Promise<void> {
     for (const event of events) await executeLocalCommand(event as never);
 }
 
-function event<T extends { type: string; payload: unknown }>(type: T['type'], payload: T['payload']): T {
-    return { id: crypto.randomUUID(), type, timestamp: Date.now(), payload } as T;
+function event<T extends { type: string; payload: unknown }>(type: T['type'], payload: T['payload']) {
+    return { id: crypto.randomUUID(), type, timestamp: Date.now(), payload };
 }
 
 async function existingIds(): Promise<{ assets: Set<string>; connections: Set<string>; transactions: Set<string>; manual: Array<{ id: string; name: string }> }> {
@@ -77,9 +77,9 @@ export async function loadFixtures(now = new Date()): Promise<void> {
     const events: Array<{ type: string }> = [];
 
     const connections: Array<AddBankConnectionEvent['payload']> = [
-        { id: CONNECTIONS.csob, bank: 'csob', provider: 'email', status: 'active', address: 'fin-dev7k2q@in.example.test', rows_since: `${today.slice(0, 7)}-01`, last_sync_at: iso(subMinutes(now, 12)) },
-        { id: CONNECTIONS.airbank, bank: 'airbank', provider: 'email', status: 'active', address: 'fin-dev7k2q+air@in.example.test', rows_since: `${today.slice(0, 7)}-01`, last_sync_at: iso(subHours(now, 2)) },
-        { id: CONNECTIONS.revolut, bank: 'revolut', provider: 'enable_banking', status: 'active', valid_until: iso(addDays(now, 80)), last_sync_at: iso(subHours(now, 2)) },
+        { id: CONNECTIONS.csob, bank: 'csob', provider: 'email', status: 'active', country: 'CZ', valid_until: '', last_error: '', address: 'fin-dev7k2q@in.example.test', rows_since: `${today.slice(0, 7)}-01`, last_sync_at: iso(subMinutes(now, 12)) },
+        { id: CONNECTIONS.airbank, bank: 'airbank', provider: 'email', status: 'active', country: 'CZ', valid_until: '', last_error: '', address: 'fin-dev7k2q+air@in.example.test', rows_since: `${today.slice(0, 7)}-01`, last_sync_at: iso(subHours(now, 2)) },
+        { id: CONNECTIONS.revolut, bank: 'revolut', provider: 'enable_banking', status: 'active', country: 'LT', last_error: '', valid_until: iso(addDays(now, 80)), last_sync_at: iso(subHours(now, 2)) },
     ];
     for (const payload of connections) if (!have.connections.has(payload.id)) events.push(event<AddBankConnectionEvent>('BANK_CONNECTION_ADDED', payload));
 
@@ -177,7 +177,7 @@ export async function applyState(state: FixtureState, now = new Date()): Promise
 export async function convertToLinked(assetId: string, now = new Date()): Promise<void> {
     const have = await existingIds();
     if (!have.connections.has(CONNECTIONS.airbank)) {
-        await run([event<AddBankConnectionEvent>('BANK_CONNECTION_ADDED', { id: CONNECTIONS.airbank, bank: 'airbank', provider: 'email', status: 'active', address: 'fin-dev7k2q+air@in.example.test', rows_since: dayOf(now) })]);
+        await run([event<AddBankConnectionEvent>('BANK_CONNECTION_ADDED', { id: CONNECTIONS.airbank, bank: 'airbank', provider: 'email', status: 'active', country: 'CZ', valid_until: '', last_error: '', address: 'fin-dev7k2q+air@in.example.test', rows_since: dayOf(now), last_sync_at: '' })]);
     }
     const current = await queryDatabase((repositories) => repositories.assets.getAssets());
     const asset = current.find((entry) => entry.id === assetId);
