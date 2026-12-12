@@ -37,7 +37,7 @@ export function bytesToBinary(bytes: Uint8Array): string {
     return out;
 }
 
-export function binaryToBytes(text: string): Uint8Array {
+export function binaryToBytes(text: string): Uint8Array<ArrayBuffer> {
     const out = new Uint8Array(text.length);
     for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i) & 0xff;
     return out;

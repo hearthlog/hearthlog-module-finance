@@ -141,7 +141,7 @@ async function setAside(context: BankMailContext, reading: SetAsideReading, mail
 }
 
 export async function handleBankMail(context: BankMailContext): Promise<BankMailOutcome> {
-    const { integration, now, store } = context;
+    const { now, store } = context;
     const reading = await readMail(context.raw, { now, ...context.read });
     const mailKey = reading.messageId ?? (await deterministicUuid('finance-bank-raw', String(context.raw.byteLength), reading.subject, reading.sentAt ?? ''));
     if (!(await store.claimMessage(mailKey))) return { kind: 'duplicate' };

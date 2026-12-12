@@ -68,7 +68,7 @@ function toBase64(bytes: ArrayBuffer): string {
 }
 
 /** A bare PKCS#1 RSAPublicKey wrapped as SubjectPublicKeyInfo, for the few domains that publish one. */
-function wrapPkcs1(pkcs1: Uint8Array): Uint8Array {
+function wrapPkcs1(pkcs1: Uint8Array): Uint8Array<ArrayBuffer> {
     const bitString = [0x03, ...derLength(pkcs1.length + 1), 0x00, ...pkcs1];
     const body = [...RSA_ALGORITHM, ...bitString];
     return new Uint8Array([0x30, ...derLength(body.length), ...body]);
