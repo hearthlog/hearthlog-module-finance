@@ -20,7 +20,6 @@
     import { monthKeyOf, shiftMonthKey } from "@hearthlog/sdk/axis";
     import type { EndlessBehavior } from "@hearthlog/sdk/endless";
     import { PageHeader } from "@hearthlog/sdk/ui";
-    import { RouteTabs } from "@hearthlog/sdk/ui";
     import { MonthNavigator } from "@hearthlog/sdk/ui";
     import { Button } from "@hearthlog/sdk/ui";
     import { CommandOnly } from "@hearthlog/sdk/ui";
@@ -244,10 +243,6 @@
         return status === "archived" || date < today ? "done" : "planned";
     }
 
-    const financeTabs = $derived([
-        { label: "Cash Flow", href: contextualHref(`/finance/${year}/${month}`), active: !isBudgetTab },
-        { label: "Budget & Recurring", href: contextualHref(`/finance/${year}/${month}?tab=budget`), active: isBudgetTab },
-    ]);
     const filters: Array<{ id: TimelineShow; label: string }> = [
         { id: "all", label: "All" },
         { id: "planned", label: "Planned" },
@@ -723,11 +718,8 @@
 <svelte:window onkeydown={handleKeydown}></svelte:window>
 
 {#snippet financeNavigation()}
-    <!-- One row with the page actions: the views (which the expanded sidebar lists, so they hide there) and, on desktop, the month controls. -->
-    <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-        <div class="stor-sidebar-owned-tabs min-w-0 max-w-full"><RouteTabs label="Finance views" tabs={financeTabs} /></div>
-        {#if !isBudgetTab}<div class="hidden min-w-0 lg:block">{@render financePeriod()}</div>{/if}
-    </div>
+    <!-- After the section tabs PageHeader draws (Cash Flow · Budget & Recurring): the month controls, on desktop. -->
+    {#if !isBudgetTab}<div class="hidden min-w-0 lg:block">{@render financePeriod()}</div>{/if}
 {/snippet}
 
 {#snippet financePeriod()}
