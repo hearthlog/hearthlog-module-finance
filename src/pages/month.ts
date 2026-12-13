@@ -66,6 +66,12 @@ function emptyData(year: number, month: number): FinancePageData {
     };
 }
 
+/** Resolves after the next frame (at once where there are no frames), so work queued by the render runs first. */
+function afterPaint(): Promise<void> {
+    if (typeof requestAnimationFrame !== 'function') return Promise.resolve();
+    return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+}
+
 const loadData = async (
     { params, parent, url }: ModuleLoadEvent,
     publish: PagePublisher<FinancePageData>,
@@ -81,19 +87,29 @@ const loadData = async (
     const incomeSort = parseBudgetItemSort(url.searchParams.get('incomeSort'));
     const expenseSort = parseBudgetItemSort(url.searchParams.get('expenseSort'));
 
-    // The endless views read the months and weeks that scroll into view on
-    // their own; the page loads what spans all of them.
-    const [{ assets, assetsSum, connections, mails }, floor, result] = await Promise.all([
-        assetsReady,
+    const year = Number(params.year ?? 0);
+    const month = Number(params.month ?? 0);
+    const currentMonth = today.slice(0, 7);
+
+    // The transaction list opens first: it needs only today, where done history ends, the money available now, the
+    // floor and the review count, all cheap reads. The months it shows load their own rows.
+    const [floor, basics, review] = await Promise.all([
         loadBalanceFloor(),
+        queryDatabase((repositories) => repositories.timeline.getListBasics({ today })),
+        queryDatabase((repositories) => repositories.transactions.countReview()),
+    ]);
+    const listOutlook = { ...emptyData(year, month).outlook, available: basics.available, lastDone: basics.lastDone };
+    publish({ year, month, today, floor, review, outlook: listOutlook, incomeSort, expenseSort }, 'list');
+    // Let the list ask for its first months before the summaries fill the database queue.
+    await afterPaint();
+
+    // The summaries span all months: outlook, range and runway share one read of the day-end balances.
+    const [{ assets, assetsSum, connections, mails }, result] = await Promise.all([
+        assetsReady,
         queryDatabase(async (repositories) => {
-            const currentMonth = today.slice(0, 7);
-            const [outlook, range, runway, monthFlow, review, budgetPlans, categoryActuals] = await Promise.all([
-                repositories.timeline.getOutlook({ today }),
-                repositories.timeline.getRange({ today }),
-                repositories.timeline.getRunwayPoints({ today }),
+            const [overview, monthFlow, budgetPlans, categoryActuals] = await Promise.all([
+                repositories.timeline.getOverview({ today }),
                 repositories.timeline.getMonthFlow({ today, month: currentMonth }),
-                repositories.transactions.countReview(),
                 isBudgetTab ? repositories.budgets.getPlans() : Promise.resolve([] as BudgetPlanSummary[]),
                 isBudgetTab ? repositories.timeline.getCategoryActuals({ today, month: currentMonth }) : Promise.resolve({} as CategoryActuals),
             ]);
@@ -104,11 +120,11 @@ const loadData = async (
                     repositories.budgets.getPlanItems(selectedPlan.id, 'expense', expenseSort),
                 ])
                 : [[], []];
-            return { outlook, range, runway, monthFlow, categoryActuals, review, budgetPlans, budgetIncomeItems, budgetExpenseItems, selectedPlanId: selectedPlan ? selectedPlan.id : null };
+            return { ...overview, monthFlow, categoryActuals, budgetPlans, budgetIncomeItems, budgetExpenseItems, selectedPlanId: selectedPlan ? selectedPlan.id : null };
         }),
     ]);
 
-    return { year: Number(params.year ?? 0), month: Number(params.month ?? 0), today, floor, assets, assetsSum, connections, mails, incomeSort, expenseSort, ...result };
+    return { year, month, today, floor, review, assets, assetsSum, connections, mails, incomeSort, expenseSort, ...result };
 };
 
 export const load = (event: ModuleLoadEvent) => {

@@ -65,7 +65,12 @@
     // atomically. PageDataStatus keeps the real resource for perf.
     let shown = $state.raw<FinanceData | null>(null);
     let revision = $state(0);
-    const view = $derived(shown ?? resource.data);
+    /** The full data has been applied once; before that the list may already show from the `list` region. */
+    let fullyApplied = $state(false);
+    /** The list opened from the `list` region and has not yet seen the full data. */
+    let paintedFromList = false;
+    // Until the full data is in, read the resource itself, so regions published later (assets) still show.
+    const view = $derived(fullyApplied && shown ? shown : resource.data);
     // Timeline rows name the account a bank row belongs to.
     const rowAccountMap = $derived(new Map(view.assets.filter((asset) => asset.link === "bank").map((asset) => [asset.id, {
         name: asset.name,
@@ -118,7 +123,7 @@
     }
     providePlanActions({ confirm: (planId) => decidePlan(planId, true), decline: (planId) => decidePlan(planId, false) });
     const displayResource = $derived({
-        loading: shown ? false : resource.loading,
+        loading: fullyApplied ? false : resource.loading,
         error: resource.error,
         measurement: resource.measurement,
     });
@@ -143,10 +148,18 @@
 
     let timeline = $state<EndlessTimeline>();
 
-    function applyData(next: FinanceData): void {
+    function applyData(next: FinanceData, fromList = false): void {
         const previous = shown;
         shown = next;
-        revision += 1;
+        if (fromList) {
+            paintedFromList = true;
+        } else {
+            // The list's months read their own rows; the first full data after opening from the region adds nothing
+            // they show, so they are not read again.
+            if (!paintedFromList) revision += 1;
+            paintedFromList = false;
+            fullyApplied = true;
+        }
         if (!floorTouched) floor = next.floor;
         const anchor = clampMonth(`${next.year}-${String(next.month).padStart(2, "0")}`, monthBounds(show, next.today, next.outlook.lastDone));
         if (!previous) {
@@ -162,7 +175,14 @@
     }
 
     $effect(() => {
-        if (resource.loading) return;
+        if (resource.loading) {
+            // The list can open as soon as its region is in; the summaries follow.
+            if (!shown && !resource.isRegionLoading("list")) {
+                const next = resource.data;
+                untrack(() => applyData(next, true));
+            }
+            return;
+        }
         const next = resource.data;
         untrack(() => applyData(next));
     });
@@ -819,7 +839,7 @@
                 <div class="flex min-h-[18rem] flex-1 flex-col gap-2 sm:gap-3 lg:min-h-0">
                     <div class="hidden shrink-0 md:block lg:hidden">{@render financePeriod()}</div>
                     <!-- The list opens where the applied data says, so it waits for it. -->
-                    {#if displayResource.loading || !shown}
+                    {#if !shown}
                         <section class="stor-panel flex-1 p-4" aria-label="Transactions">
                             <DataPlaceholder rows={8} label="Loading transactions" />
                         </section>

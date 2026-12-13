@@ -172,3 +172,32 @@ describe('a credit card', () => {
         expect(month).toMatchObject({ expense: -2_500 });
     });
 });
+
+describe('the overview read', () => {
+    const cases: Array<[string, Asset[], Row[]]> = [
+        ['nothing planned', [{ id: 'csob', amount: 50_000, link: 'bank', account_kind: 'current' }], []],
+        ['a dip, a recovery and a plan done early', [{ id: 'csob', amount: 35_000, link: 'bank', account_kind: 'current' }], [
+            { id: 'rent', amount: -15_000, date: '2026-11-25', category: 'housing' },
+            { id: 'bank-rent', amount: -15_000, date: '2026-11-20', status: 'archived', category: 'housing', plan_match: 'rent', bank_ref: 'csob:1' },
+            { id: 'salary', amount: 40_000, date: '2026-11-28', category: 'income' },
+            { id: 'car', amount: -60_000, date: '2026-12-03', category: 'transport' },
+            { id: 'early', amount: -500, date: '2026-11-30', status: 'archived', category: 'food' },
+            { id: 'same-day', amount: -1_000, date: '2026-11-28', category: 'food' },
+        ]],
+        ['plans that only rise', [{ id: 'csob', amount: 10_000, link: 'bank', account_kind: 'current' }], [
+            { id: 'a', amount: 5_000, date: TODAY, category: 'income' },
+            { id: 'b', amount: 7_000, date: '2026-12-01', category: 'income' },
+        ]],
+    ];
+
+    it.each(cases)('matches the outlook, range and runway reads (%s)', async (_name, assets, rows) => {
+        const { timeline } = open(assets, rows);
+        expect(await timeline.getOverview({ today: TODAY })).toEqual({
+            outlook: await timeline.getOutlook({ today: TODAY }),
+            range: await timeline.getRange({ today: TODAY }),
+            runway: await timeline.getRunwayPoints({ today: TODAY }),
+        });
+        const outlook = await timeline.getOutlook({ today: TODAY });
+        expect(await timeline.getListBasics({ today: TODAY })).toEqual({ available: outlook.available, lastDone: outlook.lastDone });
+    });
+});
