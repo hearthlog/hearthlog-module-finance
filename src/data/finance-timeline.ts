@@ -369,6 +369,83 @@ export function createTimelineRepository(session: ReadModelSession) {
             return points;
         },
 
+        /**
+         * The outlook, the balance range and the runway from one read: the three need the same day-end balances, which
+         * SQLite works out once here (a CTE used more than once is materialized) instead of once per question.
+         */
+        async getOverview(options: { today: string; runwayLimit?: number }): Promise<{ outlook: TimelineOutlook; range: BalanceRange; runway: RunwayPoint[] }> {
+            const { today, runwayLimit = 60 } = options;
+            const result = await withTimeout(
+                session.execute(sql<{
+                    part: string; day: unknown; balance: unknown; available: unknown; low_balance: unknown; low_day: unknown;
+                    end_balance: unknown; end_date: unknown; last_done: unknown; min_balance: unknown; max_balance: unknown;
+                }>`
+                    WITH ${dayEndCtes(session, today)},
+                    lowest AS (
+                        SELECT day, balance FROM day_end ORDER BY balance ASC, day ASC LIMIT 1
+                    ),
+                    runway AS (
+                        SELECT day, balance FROM day_end ORDER BY day ASC LIMIT ${runwayLimit}
+                    )
+                    SELECT
+                        'summary' AS part, NULL AS day, NULL AS balance,
+                        (SELECT amount FROM asset_total) AS available,
+                        (SELECT balance FROM lowest) AS low_balance,
+                        (SELECT day FROM lowest) AS low_day,
+                        (SELECT amount FROM asset_total) + COALESCE((SELECT SUM(amount) FROM planned_days), 0) AS end_balance,
+                        (SELECT MAX(day) FROM planned_days) AS end_date,
+                        (SELECT MAX(day) FROM typed WHERE kind = 'done') AS last_done,
+                        (SELECT MIN(balance) FROM day_end) AS min_balance,
+                        (SELECT MAX(balance) FROM day_end) AS max_balance
+                    UNION ALL
+                    SELECT 'runway', day, balance, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM runway
+                `),
+                DB_TIMEOUT_MS,
+                'Timeline overview query timed out',
+            );
+            const summary = result.rows.find((row) => row.part === 'summary');
+            const available = toNumber(summary?.available);
+            const lowBalance = summary?.low_balance === null || summary?.low_balance === undefined ? null : toNumber(summary.low_balance);
+            const dips = lowBalance !== null && lowBalance < available;
+            const outlook: TimelineOutlook = {
+                available,
+                low: dips ? { amount: lowBalance, date: String(summary!.low_day) } : { amount: available, date: today },
+                end: toNumber(summary?.end_balance),
+                endDate: summary?.end_date ? String(summary.end_date) : null,
+                lastDone: summary?.last_done ? String(summary.last_done) : null,
+            };
+            const lowest = summary?.min_balance === null || summary?.min_balance === undefined ? available : toNumber(summary.min_balance);
+            const highest = summary?.max_balance === null || summary?.max_balance === undefined ? available : toNumber(summary.max_balance);
+            const range: BalanceRange = { min: Math.min(lowest, available), max: Math.max(highest, available) };
+            const runway: RunwayPoint[] = [{ date: today, balance: available, isToday: true }];
+            const days = result.rows.filter((row) => row.part === 'runway')
+                .map((row) => ({ date: String(row.day), balance: toNumber(row.balance) }))
+                .sort((left, right) => left.date.localeCompare(right.date));
+            for (const { date, balance } of days) {
+                const last = runway[runway.length - 1]!;
+                if (last.date === date) runway[runway.length - 1] = { date, balance, isToday: last.isToday || false };
+                else runway.push({ date, balance, isToday: false });
+            }
+            return { outlook, range, runway };
+        },
+
+        /** What the transaction list needs to open: the money available now and the latest done day. Two cheap reads. */
+        async getListBasics(options: { today: string }): Promise<{ available: number; lastDone: string | null }> {
+            const { today } = options;
+            const result = await withTimeout(
+                session.execute(sql<{ available: unknown; last_done: unknown }>`
+                    WITH ${baseCtes(session, today)}
+                    SELECT
+                        (SELECT amount FROM asset_total) AS available,
+                        (SELECT MAX(day) FROM typed WHERE kind = 'done') AS last_done
+                `),
+                DB_TIMEOUT_MS,
+                'Timeline list query timed out',
+            );
+            const row = result.rows[0];
+            return { available: toNumber(row?.available), lastDone: row?.last_done ? String(row.last_done) : null };
+        },
+
         /** Total non-transfer income and expense in a single calendar month (`YYYY-MM`). */
         async getMonthFlow(options: { today: string; month: string }): Promise<MonthFlow> {
             const { today, month } = options;
