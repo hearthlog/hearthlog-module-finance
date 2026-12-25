@@ -101,6 +101,8 @@ export async function finishApproval(input: {
         nextTryAt: null,
         // A renewal goes on from where the last approval stopped.
         lastBooked: previous?.lastBooked ?? {},
+        // Its rows are in the ledger; the balance is written again, since the user may have unlinked the account.
+        written: Object.fromEntries(Object.entries(previous?.written ?? {}).map(([key, { rows }]) => [key, { rows }])),
         status: 'active' as const,
     };
     await input.store.putSession(session);

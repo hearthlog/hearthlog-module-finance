@@ -4,14 +4,18 @@
  * same entities the mail provider writes: one asset per account, named by its account number so a renewed approval
  * keeps it, and one done, unreviewed row per booked entry. Pending entries stay out of the ledger until booked.
  *
+ * Every fetch returns the last week again, so the approval remembers what it has written: a row whose bank text did
+ * not change is skipped, and unchanged figures are stamped again at most once an hour. That memory is saved every few
+ * writes. A run that stops halfway (the gateway limits how many calls one run may make) goes on from there next time.
+ *
  * The bank's answers become the connection's state: a rate limit waits six hours (fetches while the user is present
  * still work), an ended approval stops the sync and freezes the balances.
  */
 
 import { addHours, format, parseISO, subDays } from 'date-fns';
 import type { ServerIntegration } from '@hearthlog/sdk/server';
-import { assetIdFor, connectionIdFor, transactionIdFor } from '../../finance/bank-ids.js';
-import type { EbSession, EbStateStore } from '../bank-state.js';
+import { assetIdFor, connectionIdFor, stableUuid, transactionIdFor } from '../../finance/bank-ids.js';
+import type { EbSession, EbStateStore, EbWritten } from '../bank-state.js';
 import { upsert } from '../bank-email.js';
 import { ebCall, EbError, type EbConfig, type PsuHeaders } from './client.js';
 import { chooseBalance, toFinanceRow, type EbBalance, type EbTransaction } from './map.js';
@@ -20,6 +24,10 @@ import { APPROVAL_BANKS } from './banks.js';
 
 export const BACKGROUND_EVERY_HOURS = 6;
 export const PRESENT_EVERY_MINUTES = 5;
+/** Figures that did not change get a new "last sync" time no more often than this. */
+const RESTAMP_AFTER_MINUTES = 60;
+/** Writes between two saves of what has been written: what a run that is cut off may at most repeat. */
+const SAVE_EVERY_WRITES = 5;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export interface SyncContext {
@@ -81,8 +89,17 @@ export async function syncSession(context: SyncContext): Promise<SyncOutcome> {
     const mailKey = `eb-sync:${now}`;
     const connectionId = await connectionIdFor(integration.id, session.bank);
     let written = 0;
+    let unsaved = 0;
+    const memory = (session.written ??= {});
+    const wrote = async () => {
+        unsaved += 1;
+        if (unsaved < SAVE_EVERY_WRITES) return;
+        await store.putSession(session);
+        unsaved = 0;
+    };
     try {
         for (const account of session.accounts) {
+            const known: EbWritten = (memory[account.key] ??= { rows: {} });
             const { balances = [] } = await ebCall<{ balances?: EbBalance[] }>(context.config, 'GET', `/accounts/${encodeURIComponent(account.uid)}/balances`, { psu: context.psu, now });
             const chosen = chooseBalance(balances).chosen;
             const currency = (chosen?.currency ?? account.currency ?? 'CZK').toUpperCase();
@@ -91,20 +108,28 @@ export async function syncSession(context: SyncContext): Promise<SyncOutcome> {
             if (chosen && Number.isFinite(chosen.amount) && rate !== null) {
                 const amount = round2(chosen.amount * rate);
                 const native = currency === 'CZK' ? {} : { native_amount: chosen.amount };
-                await upsert(integration, 'asset', assetId, mailKey, now, (base) => base === undefined
-                    ? {
-                        type: 'ASSET_ADDED',
-                        payload: {
-                            name: account.name, amount, asset_type: 'asset', link: 'bank', provider: 'enable_banking',
-                            connection_id: connectionId, account_hash: account.key, account_kind: 'current',
-                            currency, balance_type: chosen.type, balance_source: 'bank', synced_at: nowIso, ...native,
-                        },
-                    }
-                    : { type: 'ASSET_UPDATED', payload: { amount, balance_type: chosen.type, synced_at: nowIso, ...native } });
+                const figures = JSON.stringify([amount, chosen.type, chosen.amount]);
+                const fresh = known.balance?.figures === figures && now - Date.parse(known.balance.at) < RESTAMP_AFTER_MINUTES * 60_000;
+                if (!fresh) {
+                    await upsert(integration, 'asset', assetId, mailKey, now, (base) => base === undefined
+                        ? {
+                            type: 'ASSET_ADDED',
+                            payload: {
+                                name: account.name, amount, asset_type: 'asset', link: 'bank', provider: 'enable_banking',
+                                connection_id: connectionId, account_hash: account.key, account_kind: 'current',
+                                currency, balance_type: chosen.type, balance_source: 'bank', synced_at: nowIso, ...native,
+                            },
+                        }
+                        : { type: 'ASSET_UPDATED', payload: { amount, balance_type: chosen.type, synced_at: nowIso, ...native } });
+                    known.balance = { figures, at: nowIso };
+                    await wrote();
+                }
             }
 
             const since = session.lastBooked[account.key];
             const dateFrom = since ? format(subDays(parseISO(since), 7), 'yyyy-MM-dd') : null;
+            const returned = new Set<string>();
+            let latest = since ?? '';
             for (const entry of await bookedRows(context, account.uid, dateFrom)) {
                 const row = toFinanceRow(entry);
                 if (!row.booked || !row.bank_ref || !row.date || !Number.isFinite(row.amount)) continue;
@@ -112,6 +137,11 @@ export async function syncSession(context: SyncContext): Promise<SyncOutcome> {
                 const rowRate = rowCurrency === currency ? rate : await context.rates(rowCurrency);
                 if (rowRate === null) continue;
                 const transactionId = await transactionIdFor(account.key, `eb:${row.bank_ref}`);
+                returned.add(transactionId);
+                if (row.date > latest) latest = row.date;
+                const bankText = (row.bank_text ?? '').slice(0, 500);
+                const digest = await stableUuid('finance-bank-text', bankText);
+                if (known.rows[transactionId] === digest) continue;
                 const foreign = rowCurrency === 'CZK' ? {} : { native_amount: row.amount, native_currency: rowCurrency };
                 await upsert(integration, 'transaction', transactionId, mailKey, now, (base) => base === undefined
                     ? {
@@ -119,16 +149,24 @@ export async function syncSession(context: SyncContext): Promise<SyncOutcome> {
                         payload: {
                             name: row.name, amount: round2(row.amount * rowRate), due_date: row.date, transaction_status: 'archived',
                             transaction_category: 'unknown', category_source: '', asset_id: assetId, bank_ref: `eb:${row.bank_ref}`,
-                            bank_text: (row.bank_text ?? '').slice(0, 500), counterparty: (row.counterparty ?? '').slice(0, 300), review: 'new', ...foreign,
+                            bank_text: bankText, counterparty: (row.counterparty ?? '').slice(0, 300), review: 'new', ...foreign,
                         },
                     }
-                    : { type: 'TRANSACTION_UPDATED', payload: { bank_text: (row.bank_text ?? '').slice(0, 500) } });
+                    : { type: 'TRANSACTION_UPDATED', payload: { bank_text: bankText } });
+                known.rows[transactionId] = digest;
                 written += 1;
-                if (!session.lastBooked[account.key] || row.date > session.lastBooked[account.key]!) session.lastBooked[account.key] = row.date;
+                await wrote();
             }
+            // Every row is in: the next fetch may start later, and rows it can no longer return are forgotten.
+            if (latest) session.lastBooked[account.key] = latest;
+            known.rows = Object.fromEntries(Object.entries(known.rows).filter(([id]) => returned.has(id)));
         }
     } catch (error) {
-        if (!(error instanceof EbError)) throw error;
+        if (!(error instanceof EbError)) {
+            // Keep what this run wrote; when it ran out of calls this one fails too, and the last regular save stands.
+            await store.putSession(session).catch(() => {});
+            throw error;
+        }
         if (error.code === 'ASPSP_RATE_LIMIT_EXCEEDED') {
             const nextTryAt = addHours(now, BACKGROUND_EVERY_HOURS).toISOString();
             session.nextTryAt = nextTryAt;
@@ -142,6 +180,7 @@ export async function syncSession(context: SyncContext): Promise<SyncOutcome> {
             await writeConnection(context, { status: error.code === 'REVOKED_SESSION' ? 'revoked' : 'expired' });
             return { status: 'expired' };
         }
+        await store.putSession(session);
         await writeConnection(context, { status: 'error', last_error: error.message.slice(0, 200) });
         return { status: 'error', message: error.message };
     }
