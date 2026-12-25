@@ -23,7 +23,7 @@ beforeAll(async () => {
     privateKey = `-----BEGIN PRIVATE KEY-----\n${btoa(String.fromCharCode(...der))}\n-----END PRIVATE KEY-----`;
 });
 
-interface FakeOptions { uid?: string; rateLimited?: boolean; expired?: boolean }
+interface FakeOptions { uid?: string; rateLimited?: boolean; expired?: boolean; rows?: Array<Record<string, unknown>> }
 
 function fakeEnableBanking(options: FakeOptions = {}) {
     const calls: Array<{ method: string; path: string; query: Record<string, string>; psu: boolean }> = [];
@@ -47,6 +47,7 @@ function fakeEnableBanking(options: FakeOptions = {}) {
         if (url.pathname.endsWith('/balances')) {
             return Response.json({ balances: [{ balance_type: 'CLBD', balance_amount: { amount: '400.00', currency: 'EUR' } }, { balance_type: 'ITAV', balance_amount: { amount: '412.50', currency: 'EUR' } }] });
         }
+        if (url.pathname.endsWith('/transactions') && state.rows) return Response.json({ transactions: state.rows });
         if (url.pathname.endsWith('/transactions')) {
             if (!url.searchParams.get('continuation_key')) {
                 return Response.json({
@@ -64,7 +65,9 @@ function fakeEnableBanking(options: FakeOptions = {}) {
     return { calls, state, fetcher };
 }
 
-function fakeLedger() {
+/** `failAfter` accepted events every write throws, as when the gateway has used up the calls one run may make. */
+function fakeLedger(options: { failAfter?: number } = {}) {
+    let accepted = 0;
     const versions = new Map<string, number>();
     const events = new Map<string, Array<{ type: string; payload: Record<string, unknown> }>>();
     const integration: ServerIntegration = {
@@ -72,6 +75,8 @@ function fakeLedger() {
         kind: 'bank-approval',
         logId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
         async upsertEntity(build) {
+            if (options.failAfter !== undefined && accepted >= options.failAfter) throw new Error('Ledger could not be reached');
+            accepted += 1;
             let append: ServiceAppend = await build(undefined);
             const entityId = append.events[0]!.entityId;
             const live = versions.get(entityId);
@@ -82,8 +87,14 @@ function fakeLedger() {
         },
     };
     const state = (entityId: string) => Object.assign({}, ...(events.get(entityId) ?? []).map((e) => e.payload)) as Record<string, unknown>;
-    return { integration, events, state };
+    const count = () => [...events.values()].reduce((sum, list) => sum + list.length, 0);
+    return { integration, events, state, count, allow: (more: number) => { options.failAfter = accepted + more; } };
 }
+
+const booked = (ref: string, date: string, note = '') => ({
+    entry_reference: ref, status: 'BOOK', booking_date: date, credit_debit_indicator: 'DBIT',
+    transaction_amount: { amount: '1.00', currency: 'EUR' }, creditor: { name: ref }, remittance_information: note ? [note] : [],
+});
 
 const rates = async (currency: string) => ({ CZK: 1, EUR: 25 } as Record<string, number>)[currency] ?? null;
 const psu = { 'Psu-Ip-Address': '203.0.113.7', 'Psu-User-Agent': 'test' };
@@ -181,6 +192,61 @@ describe('background sync', () => {
         const dated = { ...session, status: 'active' as const, validUntil: new Date(NOW).toISOString() };
         expect(await syncSession({ integration: ledger.integration, session: dated, config, store, rates, now: NOW + 1 })).toEqual({ status: 'expired' });
         expect(bank.calls.length).toBe(calls);
+    });
+});
+
+describe('what a fetch writes', () => {
+    it('adds nothing for rows and figures that did not change, and writes a changed bank text once', async () => {
+        const bank = fakeEnableBanking({ rows: [booked('b', '2026-11-20'), booked('a', '2026-11-19')] });
+        const { config, store, ledger } = await link(bank);
+        const run = async (now: number) => syncSession({ integration: ledger.integration, session: (await store.listSessions())[0]!, config, store, rates, now });
+        const transactions = () => [...ledger.events].filter(([id]) => id.startsWith('transaction:')).flatMap(([, list]) => list.map((e) => e.type));
+        expect(transactions()).toEqual(['TRANSACTION_ADDED', 'TRANSACTION_ADDED']);
+
+        expect(await run(NOW + 6 * 3_600_000)).toEqual({ status: 'synced', rows: 0 });
+        expect(await run(NOW + 12 * 3_600_000)).toEqual({ status: 'synced', rows: 0 });
+        expect(transactions()).toHaveLength(2);
+
+        bank.state.rows = [booked('b', '2026-11-20', 'Now with a note'), booked('a', '2026-11-19')];
+        expect(await run(NOW + 18 * 3_600_000)).toEqual({ status: 'synced', rows: 1 });
+        expect(await run(NOW + 24 * 3_600_000)).toEqual({ status: 'synced', rows: 0 });
+        expect(transactions().filter((type) => type === 'TRANSACTION_UPDATED')).toHaveLength(1);
+
+        // The balance did not move either: within the hour the account is not stamped again.
+        const assets = () => [...ledger.events].filter(([id]) => id.startsWith('asset:')).flatMap(([, list]) => list).length;
+        const before = assets();
+        await run(NOW + 24 * 3_600_000 + 10 * 60_000);
+        expect(assets()).toBe(before);
+    });
+
+    it('goes on where a cut-off run stopped, until every row is in, without repeating what it saved', async () => {
+        const rows = Array.from({ length: 30 }, (_, index) => booked(`r${index}`, `2026-10-${String(30 - index).padStart(2, '0')}`));
+        const bank = fakeEnableBanking({ rows });
+        const ledger = fakeLedger({ failAfter: 0 });
+        const store = memoryEbState();
+        await expect(link(bank, ledger, store)).rejects.toThrow('Ledger could not be reached');
+
+        // Each run may write twelve times; the save that would follow the failure is lost with it.
+        const session = async () => (await store.listSessions())[0]!;
+        const put = store.putSession.bind(store);
+        let runs = 0;
+        for (; runs < 10 && !(await session()).lastBackgroundAt; runs++) {
+            ledger.allow(12);
+            let failed = false;
+            const limited = { ...store, putSession: async (value: Awaited<ReturnType<typeof session>>) => { if (failed) throw new Error('Too many subrequests'); await put(value); } };
+            const integration: ServerIntegration = { ...ledger.integration, upsertEntity: async (build) => ledger.integration.upsertEntity(build).catch((error) => { failed = true; throw error; }) };
+            expect(backgroundDue(await session(), NOW + runs * 3_600_000)).toBe(true);
+            await syncSession({ integration, session: await session(), config: { appId: 'app', privateKey, fetch: bank.fetcher }, store: limited, rates, now: NOW + runs * 3_600_000 }).catch(() => {});
+            // The start day moves only when the whole fetch is in.
+            if (!(await session()).lastBackgroundAt) expect((await session()).lastBooked).toEqual({});
+        }
+        expect(runs).toBeLessThanOrEqual(5);
+        expect([...ledger.events.keys()].filter((id) => id.startsWith('transaction:'))).toHaveLength(30);
+        expect((await session()).lastBooked).toEqual({ [IBAN]: '2026-10-30' });
+        const settled = ledger.count();
+        ledger.allow(100);
+        await syncSession({ integration: ledger.integration, session: await session(), config: { appId: 'app', privateKey, fetch: bank.fetcher }, store, rates, now: NOW + 30 * 3_600_000 });
+        expect(ledger.count() - settled).toBe(2); // the account's and the connection's sync time
     });
 });
 

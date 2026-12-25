@@ -60,6 +60,14 @@ export interface EbAccount {
     name: string;
 }
 
+/** What the sync last put in the ledger for one account, so a fetch that finds nothing new writes nothing. */
+export interface EbWritten {
+    /** The figures on the asset (as one string) and when they were stamped, ISO. */
+    balance?: { figures: string; at: string };
+    /** Per transaction id, a digest of the bank text the row carries. Only rows a coming fetch can return again. */
+    rows: Record<string, string>;
+}
+
 /** One approval at a bank: what the sync needs and never shows (the session id stays in the gateway). */
 export interface EbSession {
     connectionId: string;
@@ -73,8 +81,13 @@ export interface EbSession {
     lastPresentAt: string | null;
     /** After the bank's rate limit: no background fetch before this. */
     nextTryAt: string | null;
-    /** Per account key, the latest booked day seen: the next fetch starts a week before it. */
+    /**
+     * Per account key, the latest booked day seen: the next fetch starts a week before it. It moves only once every row
+     * of a fetch is written, so a run that stops halfway asks for the same days again.
+     */
     lastBooked: Record<string, string>;
+    /** Per account key, what is already written. Absent on approvals saved before this was kept. */
+    written?: Record<string, EbWritten>;
     status: 'active' | 'expired';
 }
 
