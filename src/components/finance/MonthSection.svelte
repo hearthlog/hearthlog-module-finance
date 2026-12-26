@@ -1,13 +1,13 @@
 <script lang="ts">
     import { format, parseISO } from "date-fns";
-    import type { TimelineRow } from "../../data/finance-timeline.js";
+    import type { BalanceRange, MonthFlow, TimelineRow } from "../../data/finance-timeline.js";
     import type { TimelineShow } from "../../finance/timeline.js";
     import { monthKeyOf } from "@hearthlog/sdk/axis";
     import { formatAmount } from "@hearthlog/sdk/format";
-    import TimelineRowItem, { type BalanceTone, type RowLike } from "./TimelineRowItem.svelte";
+    import TimelineRowItem, { type BalanceThread, type BalanceTone, type RowLike } from "./TimelineRowItem.svelte";
     import type { MonthData } from "./timeline-months.svelte.js";
 
-    type RowEntry = { type: "row"; key: string; row: TimelineRow; divider: boolean; balance: number | null; tone: BalanceTone };
+    type RowEntry = { type: "row"; key: string; row: TimelineRow; divider: boolean; balance: number | null; tone: BalanceTone; thread: BalanceThread | null };
     type Entry = RowEntry | { type: "today"; key: string };
 
     let {
@@ -17,6 +17,8 @@
         show,
         floor,
         available,
+        range,
+        flow = null,
         selectedIds,
         busyId = null,
         flashId = null,
@@ -35,6 +37,8 @@
         show: TimelineShow;
         floor: number;
         available: number;
+        range: BalanceRange;
+        flow?: MonthFlow | null;
         selectedIds: Set<string>;
         busyId?: string | null;
         flashId?: string | null;
@@ -59,6 +63,13 @@
     const balances = $derived(tracked && (isTodayMonth || afterToday));
     const title = $derived(format(parseISO(`${monthKey}-01`), "MMMM yyyy"));
 
+    /** A balance as a share of the thread's width. The floor and zero are always on the scale. */
+    const scale = $derived.by(() => {
+        const min = Math.min(0, floor, range.min);
+        const max = Math.max(floor, range.max, available, min + 1);
+        return (amount: number) => Math.max(0, Math.min(100, ((amount - min) / (max - min)) * 100));
+    });
+
     /** Lays out the SQL-ordered rows and carries the balance line through them. */
     const layout = $derived.by<{ entries: Entry[] }>(() => {
         if (!data) return { entries: [] };
@@ -77,6 +88,7 @@
             // Below Today: plans, and rows marked done ahead of their day.
             const projected = row.section === 1;
             if (projected) placeToday();
+            const before = current;
             const after = row.balanceAfter ?? current;
             const low = row.isLow && row.balanceAfter !== null;
             current = after;
@@ -87,7 +99,11 @@
                 divider: row.firstOfDay && lastDate !== null,
                 balance: row.balanceAfter,
                 tone: low ? (after < floor ? "below" : "low") : "default",
+                thread: tracked && projected ? { from: scale(before), at: scale(after), to: scale(after), floor: floor > 0 ? scale(floor) : null } : null,
             };
+            // The line bends halfway between two rows, so each row draws up to the midpoint it shares with its neighbour.
+            const above = result[result.length - 1];
+            if (entry.thread && above?.type === "row" && above.thread) above.thread.to = entry.thread.from = (above.thread.at + entry.thread.at) / 2;
             lastDate = row.date;
             result.push(entry);
         }
@@ -99,7 +115,9 @@
     const empty = $derived(!!data && data.rows.length === 0 && !isTodayMonth);
     const count = $derived(data?.rows.length ?? 0);
     const change = $derived(data ? data.stats.end - data.stats.start : 0);
-    const net = $derived(data ? data.stats.income + data.stats.expense : 0);
+    /** Today's month counts what is done and what is planned; other months are all one or the other. */
+    const totals = $derived(isTodayMonth && flow ? flow : data?.stats ?? { income: 0, expense: 0 });
+    const net = $derived(totals.income + totals.expense);
     /** A month after the current one holds plans only. */
     const planned = $derived(afterToday);
 </script>
@@ -112,6 +130,7 @@
         divider={entry.divider}
         balance={entry.balance}
         balanceTone={entry.tone}
+        thread={entry.thread}
         selected={selectedIds.has(entry.row.id)}
         busy={busyId === entry.row.id}
         highlighted={hoveredDate === entry.row.date || hoveredId === entry.row.id}
@@ -137,10 +156,10 @@
                 data-balance
                 class="month-stats"
                 title={balances
-                    ? `Starts ${formatAmount(data.stats.start)} · In ${formatAmount(data.stats.income, { signed: true })} · Out ${formatAmount(data.stats.expense)} · Ends ${formatAmount(data.stats.end)}`
-                    : `In ${formatAmount(data.stats.income, { signed: true })} · Out ${formatAmount(data.stats.expense)} · Net ${formatAmount(net, { signed: true })}`}
+                    ? `Starts ${formatAmount(data.stats.start)} · In ${formatAmount(totals.income, { signed: true })} · Out ${formatAmount(totals.expense)} · Ends ${formatAmount(data.stats.end)}`
+                    : `In ${formatAmount(totals.income, { signed: true })} · Out ${formatAmount(totals.expense)} · Net ${formatAmount(net, { signed: true })}`}
             >
-                <b class:income={net > 0}>{formatAmount(net, { signed: true })} Kč</b>{" "}{planned ? "planned" : "net"}{" · "}{count} {count === 1 ? "transaction" : "transactions"}
+                <span class="in-out">In {formatAmount(totals.income)} · Out {formatAmount(Math.abs(totals.expense))} ·</span>{" "}<b class:income={net > 0}>{formatAmount(net, { signed: true })} Kč</b>{" "}{planned ? "planned" : "net"}<span class="count">{" · "}{count} {count === 1 ? "transaction" : "transactions"}</span>
             </span>
         {/if}
     </header>
@@ -184,6 +203,11 @@
     .month-stats { font-size: var(--stor-text-small); line-height: var(--stor-text-small-line); color: var(--stor-muted-text); white-space: nowrap; font-variant-numeric: tabular-nums; }
     .month-stats b { font-weight: 600; color: var(--stor-ink); }
     .month-stats b.income { color: var(--stor-positive); }
+    .in-out { display: none; }
+    @container finance-ledger (min-width: 900px) {
+        .in-out { display: inline; }
+        .count { display: none; }
+    }
     .placeholder { display: flex; min-height: 21rem; flex-direction: column; gap: 0.625rem; padding: 0.75rem 0 1rem; }
     .placeholder span { height: 1.5rem; border-radius: 8px; background: var(--stor-surface-muted); }
     .today-line {
