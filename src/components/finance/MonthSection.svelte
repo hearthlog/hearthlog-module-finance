@@ -174,10 +174,9 @@
                 {@render rowView(entry)}
             {:else}
                 <div class="today-line" data-today-line>
-                    <span class="today-dot" aria-hidden="true"></span>
-                    <span>Today · {format(parseISO(today), "EEEE d MMMM")}</span>
-                    <span class="today-rule" aria-hidden="true"></span>
-                    <span class="today-available" data-balance><b>{formatAmount(available)} Kč</b></span>
+                    <b>Today</b>
+                    <span>{format(parseISO(today), "EEE d MMM")}</span>
+                    <span class="today-available" data-balance><b>{formatAmount(available)} Kč</b> available</span>
                 </div>
             {/if}
         {/each}
@@ -195,7 +194,7 @@
         justify-content: space-between;
         gap: 0.75rem;
         margin: 0;
-        padding: 1.5rem 0 0.625rem;
+        padding: 0.625rem 0;
         background: var(--stor-surface);
     }
     .empty .month-head { position: relative; padding-top: 0.75rem; opacity: 0.7; }
@@ -215,15 +214,16 @@
         display: flex;
         align-items: center;
         gap: 0.625rem;
-        height: 3rem;
-        color: var(--stor-now);
+        min-height: 1.875rem;
+        padding: 0.25rem 0.75rem;
+        background: linear-gradient(90deg, var(--stor-accent-soft), color-mix(in srgb, var(--stor-accent-soft) 45%, transparent));
+        color: var(--stor-accent-text);
         font-size: var(--stor-text-small);
-        font-weight: 600;
+        flex-wrap: wrap;
+        row-gap: 0;
     }
-    .today-dot { flex: none; width: 8px; height: 8px; border-radius: 999px; background: var(--stor-now); box-shadow: 0 0 0 4px var(--stor-now-soft); }
-    .today-rule { flex: 1; height: 1.5px; background: var(--stor-now); opacity: 0.55; }
-    .today-available { flex: none; font-variant-numeric: tabular-nums; color: var(--stor-muted-text); }
-    .today-available b { font-weight: 600; color: var(--stor-ink); }
+    .today-line b { font-weight: 600; }
+    .today-available { margin-left: auto; font-variant-numeric: tabular-nums; }
     /* Phones name the month in the toolbar above the list, so headers here only divide months. */
     @media (max-width: 767px) {
         .month { padding-inline: 0; }
