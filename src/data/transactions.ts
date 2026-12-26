@@ -72,6 +72,26 @@ function monthBounds(year: number, month: number): { startDate: string; endDate:
 
 export function createTransactionRepository(session: ReadModelSession) {
     return {
+        legacyPage(after: string) {
+            return session.selectFrom('transactions').selectAll()
+                .where('id', '>', after)
+                .where(eb => eb.or([
+                    eb.and([eb('counterparty', '!=', ''), eb('bank_party', '=', ''), eb('bank_account', '=', '')]),
+                    eb.and([eb('bank_ref', 'like', 'eb:%'), eb('bank_message', '=', ''), eb('bank_text', '!=', '')]),
+                    ...(['variable_symbol', 'constant_symbol', 'specific_symbol'] as const).map((field, i) =>
+                        eb.and([eb(field, '=', ''), eb('bank_text', 'like', '%' + ['VS', 'KS', 'SS'][i] + '%')])),
+                ]))
+                .orderBy('id').limit(128).execute();
+        },
+
+        counterparties() {
+            return session.selectFrom('counterparties').selectAll().orderBy('name').execute();
+        },
+
+        receipt(id: string) {
+            return session.selectFrom('finance_receipts').selectAll().where('id', '=', id).executeTakeFirst();
+        },
+
         getAllTransactions(): Promise<Transaction[]> {
             return withTimeout(
                 session.selectFrom('transactions')

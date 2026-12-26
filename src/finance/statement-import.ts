@@ -5,6 +5,8 @@
  * spořitelna prints none), so the overlap between mails and a statement is never counted twice.
  */
 
+import { bankDetails, missingDetails } from './bank-details.js';
+import { update, run } from './review-commands.js';
 import { executeLocalCommand, queryDatabase, type AddTransactionEvent, type Transaction } from '@hearthlog/sdk/data';
 import type { Asset } from '../data/assets.js';
 import { normalizeAccount } from './account-keys.js';
@@ -19,6 +21,7 @@ export interface PlannedRow {
     id: string;
     bankRef: string;
     status: PlannedRowStatus;
+    enrich?: boolean;
 }
 
 export interface StatementPlan {
@@ -77,8 +80,14 @@ export async function planFromParsed(parsed: ParsedStatement, assets: readonly A
         const key = `${row.due_date.slice(0, 10)}|${Number(row.amount).toFixed(2)}`;
         mailRows.set(key, (mailRows.get(key) ?? 0) + 1);
     }
+    const byId = new Map(known.rows.map(r => [r.id, r]));
     const rows: PlannedRow[] = planned.map((entry) => {
-        if (known.ids.has(entry.id)) return { ...entry, status: 'exists' as const };
+        if (known.ids.has(entry.id)) {
+            const row = byId.get(entry.id);
+            return { ...entry, status: 'exists' as const, enrich: !!row && row.bank_ref === entry.bankRef &&
+                (!!entry.row.reference || (row.due_date.slice(0,10) === entry.row.bookingDate && row.amount === entry.row.amount)) &&
+                Object.keys(missingDetails(row, bankDetails(entry.row))).length > 0 };
+        }
         // A notice is dated when the payment happened, which can be the statement's execution date rather than its booking date.
         for (const day of new Set([entry.row.bookingDate, entry.row.executionDate].filter(Boolean))) {
             const key = `${day}|${entry.row.amount.toFixed(2)}`;
@@ -104,6 +113,18 @@ function rowName(row: StatementRow): string {
  */
 export async function applyStatementImport(plan: StatementPlan, today: string): Promise<number> {
     if (!plan.asset) throw new StatementImportError(`Account ${plan.accountDisplay} is not linked yet.`);
+    // Only the same deterministic identity may enrich a past row. Date/amount overlap is not proof.
+    const enrich = plan.rows.filter(entry => entry.enrich);
+    for (let i=0; i<enrich.length; i+=128) {
+        const batch = enrich.slice(i,i+128);
+        const existing = await queryDatabase(r => r.transactions.getByIds(batch.map(e => e.id)));
+        await run(existing.flatMap(row => {
+            const source = batch.find(e => e.id === row.id && row.asset_id === plan.asset?.id && e.bankRef === row.bank_ref);
+            if (!source) return [];
+            const patch = missingDetails(row,bankDetails(source.row));
+            return Object.keys(patch).length ? [update({ id:row.id,...patch })] : [];
+        }));
+    }
     const fresh = plan.rows.filter((entry) => entry.status === 'new');
     const monthStart = `${today.slice(0, 7)}-01`;
     const history = await queryDatabase((repositories) => repositories.transactions.categoryFromHistory(fresh.map((entry) => rowName(entry.row))))
@@ -128,6 +149,7 @@ export async function applyStatementImport(plan: StatementPlan, today: string): 
                 asset_id: plan.asset.id,
                 bank_ref: entry.bankRef,
                 bank_text: [entry.row.kind, entry.row.details, entry.row.variableSymbol && `VS ${entry.row.variableSymbol}`].filter(Boolean).join(' · ').slice(0, 500),
+                ...bankDetails(entry.row),
                 counterparty: counterparty.slice(0, 300),
                 review: older ? 'reviewed' : 'new',
             },

@@ -33,7 +33,12 @@
     import { TimelineMonths } from "../components/finance/timeline-months.svelte.js";
     import SortUncategorizedSheet, { type CategoryChange } from "../components/finance/SortUncategorizedSheet.svelte";
     import type { RowLike } from "../components/finance/TimelineRowItem.svelte";
-    import { createTransactionDraft, formatDayRange, type TransactionDraft } from "../components/finance/transaction-draft.js";
+    import { backfillBankDetails } from "../finance/backfill.js";
+    import { linked } from "../finance/history.js";
+    import { commandAvailability } from "@hearthlog/sdk/runtime";
+    import TransactionHistory from "../components/finance/TransactionHistory.svelte";
+    import type { Transaction } from "@hearthlog/sdk/data";
+    import { additions, metadata, createTransactionDraft, formatDayRange, type TransactionDraft } from "../components/finance/transaction-draft.js";
     import IconPlus from "~icons/mdi/plus";
     import IconTune from "~icons/mdi/tune-variant";
     import IconChevronRight from "~icons/mdi/chevron-right";
@@ -217,6 +222,7 @@
         if (current === lastShow) return;
         lastShow = current;
         untrack(() => {
+            if (historyTab) openHistory("");
             selection = new Map();
         });
     });
@@ -384,6 +390,32 @@
         return () => { phoneHeader.selection = null; };
     });
 
+    // Search has a separate, on-demand read. Leave the timeline mounted at its current anchor.
+    let historyTab = $state("");
+    let historyIds = $state<string[]>([]);
+    let historyParty = $state("");
+    let historyQuery = $state("");
+
+    function openHistory(tab: string, ids: string[] = [], party = "") {
+        clearSelection();
+        historyIds = ids;
+        historyParty = party;
+        historyQuery = "";
+        historyTab = tab;
+        drawerOpen = false;
+    }
+
+    $effect(() => {
+        if (!browser || !fullyApplied || !$commandAvailability.available) return;
+        const controller = new AbortController();
+        const timer = setTimeout(() => {
+            void backfillBankDetails(controller.signal).then(changed => {
+                if (changed && !controller.signal.aborted) notify.success("Recovered bank details for " + changed + " transactions");
+            }).catch(() => notify.error("Bank history enrichment paused. It will resume when Finance reopens."));
+        }, 1200);
+        return () => {clearTimeout(timer);controller.abort();};
+    });
+
     // ---------------------------------------------------------------- drawer
     let drawerOpen = $state(false);
     let drawerDraft = $state<TransactionDraft>(createTransactionDraft(""));
@@ -392,7 +424,7 @@
     let handledNewTransactionUrl = $state("");
     let busyId = $state<string | null>(null);
     /** New transactions keep their events until saved, so retrying the same save stays idempotent. */
-    let pendingAdd: { key: string; submissionId: string; events: AddTransactionEvent[] } | null = null;
+    let pendingAdd: { key: string; submissionId: string; extras: ReturnType<typeof additions>; events: AddTransactionEvent[] } | null = null;
 
     function loadTransactionDrawer(): Promise<void> {
         transactionDrawerLoadPromise ??= import("../components/finance/TransactionDrawer.svelte").then((module) => {
@@ -402,6 +434,7 @@
     }
 
     function openDrawer(next: TransactionDraft): void {
+        readingRow++;
         drawerDraft = next;
         pendingAdd = null;
         drawerOpen = true;
@@ -414,16 +447,27 @@
         openDrawer(next);
     }
 
-    function openEditTransaction(row: RowLike): void {
-        openDrawer({
-            id: row.id,
-            name: row.name,
-            amount: Math.abs(row.amount),
-            dueDate: row.date,
-            category: row.category,
-            status: row.kind === "done" ? "archived" : "active",
-            direction: row.amount >= 0 ? "income" : "expense",
-        });
+    function editFullRow(row: Transaction) {
+        runCommandAction(() => openDrawer(createTransactionDraft(today, row)));
+    }
+
+    let readingRow = 0;
+    async function editById(id: string) {
+        const token = ++readingRow;
+        try {
+            const [full] = await queryDatabase(r => r.transactions.getByIds([id]));
+            if (token !== readingRow) return;
+            if (full) editFullRow(full);
+            else notify.error("Transaction no longer available");
+        } catch { notify.error("Could not load transaction details"); }
+    }
+
+    async function guardTransfers(ids: string[]) {
+        const rows = await queryDatabase(r => r.transactions.getByIds(ids));
+        if (rows.some(linked)) {
+            notify.error("Unpair the transfer before changing its amount, date or status, or deleting a side.");
+            throw new Error("Linked transfer");
+        }
     }
 
     // ---------------------------------------------------------------- filter counts
@@ -537,31 +581,44 @@
         const [next] = drafts;
         try {
             if (next.id) {
-                await executeLocalCommand({
+                const [current] = await queryDatabase(r => r.transactions.getByIds([next.id!]));
+                if (!current || !next.bank || current.updated_at !== next.bank.updated_at || current.transfer_id !== next.bank.transfer_id) {
+                    throw new Error("This transaction changed. Reopen it before editing.");
+                }
+                // Metadata-only edits must preserve a stored timestamp and an older plan that became done by date.
+                const sameDay = current.due_date.slice(0,10) === next.dueDate;
+                const status = sameDay && next.dueDate < today ? current.transaction_status : next.status;
+                if (linked(current) && (current.amount !== next.amount || current.transaction_category !== next.category ||
+                    current.asset_id !== next.asset_id || current.due_date.slice(0,10) !== next.dueDate || current.transaction_status !== status)) {
+                    throw new Error("Unpair this transfer before changing its amount, category, account, date or status.");
+                }
+                await executeLocalCommand([...additions(next), {
                     id: crypto.randomUUID(),
                     type: "TRANSACTION_UPDATED",
                     timestamp: Date.now(),
-                    payload: { id: next.id, name: next.name, amount: Number(next.amount), due_date: next.dueDate, transaction_category: next.category, transaction_status: next.status, ...sourceOf(next) },
-                } satisfies UpdateTransactionEvent);
+                    payload: { id: next.id, name: next.name, amount: Number(next.amount), due_date: sameDay ? current.due_date : next.dueDate, transaction_category: next.category, transaction_status: status, ...metadata(next), ...sourceOf(next) },
+                } satisfies UpdateTransactionEvent], { submissionId: crypto.randomUUID() });
                 await refreshFinanceData();
                 forget([next.id]);
                 savedNotice("Transaction updated", next.dueDate, kindOf(next.status, next.dueDate));
             } else {
-                const key = JSON.stringify(drafts);
+                // Attachments are shared across repeated entries. Do not serialize their bytes hundreds of times.
+                const key = JSON.stringify(drafts, (field, value) => field === "attachment" ? value?.id : value);
                 if (pendingAdd?.key !== key) {
                     const timestamp = Date.now();
                     pendingAdd = {
                         key,
                         submissionId: crypto.randomUUID(),
+                        extras: additions(next),
                         events: drafts.map((draft) => ({
                             id: crypto.randomUUID(),
                             type: "TRANSACTION_ADDED",
                             timestamp,
-                            payload: { id: crypto.randomUUID(), name: draft.name, amount: Number(draft.amount), due_date: draft.dueDate, transaction_category: draft.category, transaction_status: draft.status, ...sourceOf(draft) },
+                            payload: { id: crypto.randomUUID(), name: draft.name, amount: Number(draft.amount), due_date: draft.dueDate, transaction_category: draft.category, transaction_status: draft.status, ...metadata(draft), ...sourceOf(draft) },
                         } satisfies AddTransactionEvent)),
                     };
                 }
-                await executeLocalCommand(pendingAdd.events, { submissionId: pendingAdd.submissionId });
+                await executeLocalCommand([...pendingAdd.extras, ...pendingAdd.events], { submissionId: pendingAdd.submissionId });
                 const ids = pendingAdd.events.map((event) => event.payload.id);
                 await refreshFinanceData();
                 pendingAdd = null;
@@ -581,6 +638,7 @@
             drawerOpen = false;
         } catch (error) {
             console.error("[Finance] Failed to save transaction:", error);
+            if (error instanceof Error && /^(Unpair|This transaction|Enter a counterparty)/.test(error.message)) throw error;
             throw new Error(drafts.length > 1 ? "The transactions could not be saved. Your values are still here." : "The transaction could not be saved. Your values are still here.");
         }
     }
@@ -590,6 +648,7 @@
         // One submission identity per batch: retrying the same action stays idempotent.
         const submissionId = crypto.randomUUID();
         try {
+            await guardTransfers(ids);
             await executeLocalCommand(ids.map((id) => ({
                 id: crypto.randomUUID(),
                 type: "TRANSACTION_UPDATED" as const,
@@ -650,6 +709,7 @@
         const replanned = (row: RowLike) => row.date < today && dueDate >= today;
         const submissionId = crypto.randomUUID();
         try {
+            await guardTransfers(ids);
             await executeLocalCommand(rows.map((row) => ({
                 id: crypto.randomUUID(),
                 type: "TRANSACTION_UPDATED" as const,
@@ -671,6 +731,7 @@
         if (ids.length === 0) return;
         const submissionId = crypto.randomUUID();
         try {
+            await guardTransfers(ids);
             await executeLocalCommand(ids.map((id) => ({
                 id: crypto.randomUUID(),
                 type: "TRANSACTION_REMOVED" as const,
@@ -724,7 +785,7 @@
     });
 
     function handleKeydown(event: KeyboardEvent): void {
-        if (drawerOpen || isBudgetTab || event.metaKey || event.ctrlKey || event.altKey) return;
+        if (historyTab || drawerOpen || isBudgetTab || event.metaKey || event.ctrlKey || event.altKey) return;
         const target = event.target as HTMLElement;
         if (target.closest("[data-month-navigation], [data-month-picker], [role='dialog'], [role='menu']")) return;
         if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable) return;
@@ -886,12 +947,34 @@
                                     {#if show !== "all" || phoneBalance}<span class="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--stor-action)]" aria-hidden="true"></span>{/if}
                                 </button>
                             </div>
+                            {#if !selectingNow}
+                                <div class="fh shrink-0">
+                                    <div class="fh-bar fh-search">
+                                        <input type="search" aria-label="Search transaction history" placeholder="Search payments, accounts, VS…" bind:value={historyQuery}
+                                            onkeydown={(event) => {
+                                                if (event.key === "Escape" && !historyQuery) {
+                                                    event.currentTarget.blur();
+                                                    openHistory("");
+                                                }
+                                            }}
+                                            onfocus={() => {if (!historyTab) openHistory("Search");}}
+                                            oninput={() => {historyTab="Search";}}/>
+                                        {#if historyTab}
+                                            <button onclick={() => openHistory("")}>Close search</button>
+                                        {:else}
+                                            <button onclick={() => openHistory("Counterparties")}>Counterparties</button>
+                                            <button onclick={() => openHistory("Transfers")}>Transfers</button>
+                                        {/if}
+                                    </div>
+                                </div>
+                            {/if}
                             <TransactionSelectionBar
                                 selected={selectedRows}
                                 visibleCount={visibleRows.length}
                                 today={today}
                                 onClear={clearSelection}
                                 onSelectAll={selectAll}
+                                onPair={() => openHistory("Transfers", [...selectedIds])}
                                 onMove={async (rows, date) => { await moveTransactions(rows, date); clearSelection(); }}
                                 onSetDone={async (rows, done) => {
                                     const ids = rows.map((row) => row.id);
@@ -901,31 +984,39 @@
                                 }}
                                 onDelete={async (rows) => { await removeTransactions(rows.map((row) => row.id)); clearSelection(); }}
                             />
-                            <div class="min-h-0 flex-1">
-                                {#key show}
-                                    <EndlessTimeline
-                                        bind:this={timeline}
-                                        store={months}
-                                        today={today}
-                                        anchor={openingDay}
-                                        show={show}
-                                        bounds={bounds}
-                                        floor={floor}
-                                        available={view.outlook.available}
-                                        selectedIds={selectedIds}
-                                        busyId={busyId}
-                                        flashId={flashId}
-                                        hoveredId={hoveredId}
-                                        revision={revision}
-                                        onSelect={selectRow}
-                                        onEdit={openEditTransaction}
-                                        onMarkDone={markRowDone}
-                                        onRestore={restoreRow}
-                                        onDelete={deleteRow}
-                                        onHover={hoverRow}
-                                        onVisibleChange={followVisible}
-                                    />
-                                {/key}
+                            <div class="grid min-h-0 flex-1 grid-cols-1 grid-rows-1">
+                                {#if historyTab}
+                                    {#key historyIds}
+                                        <TransactionHistory {today} {revision} initialIds={historyIds} initialParty={historyParty}
+                                            bind:tab={historyTab} bind:query={historyQuery} refresh={refreshFinanceData} edit={editFullRow}/>
+                                    {/key}
+                                {/if}
+                                <div class="col-start-1 row-start-1 min-h-0 min-w-0" style:visibility={historyTab ? "hidden" : "visible"} inert={!!historyTab}>
+                                    {#key show}
+                                        <EndlessTimeline
+                                            bind:this={timeline}
+                                            store={months}
+                                            today={today}
+                                            anchor={openingDay}
+                                            show={show}
+                                            bounds={bounds}
+                                            floor={floor}
+                                            available={view.outlook.available}
+                                            selectedIds={selectedIds}
+                                            busyId={busyId}
+                                            flashId={flashId}
+                                            hoveredId={hoveredId}
+                                            revision={revision}
+                                            onSelect={selectRow}
+                                            onEdit={(row) => void editById(row.id)}
+                                            onMarkDone={markRowDone}
+                                            onRestore={restoreRow}
+                                            onDelete={deleteRow}
+                                            onHover={hoverRow}
+                                            onVisibleChange={followVisible}
+                                        />
+                                    {/key}
+                                </div>
                             </div>
                         </section>
                     {/if}
@@ -1042,6 +1133,9 @@
         <TransactionDrawer
             show={drawerOpen}
             initialDraft={drawerDraft}
+            assets={view.assets}
+            navigate={editById}
+            history={(ids,party) => openHistory(ids.length ? "Transfers" : "Search", ids, party)}
             onClose={() => drawerOpen = false}
             onSave={saveTransaction}
             onDelete={deleteFromDrawer}

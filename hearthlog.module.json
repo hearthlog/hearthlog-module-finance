@@ -73,7 +73,7 @@
     "definitions": "./src/data/definitions.ts",
     "repositories": "./src/data/repositories.ts"
   },
-  "projectionVersion": 2,
+  "projectionVersion": 3,
   "aiCapabilities": [
     "category-pick"
   ],

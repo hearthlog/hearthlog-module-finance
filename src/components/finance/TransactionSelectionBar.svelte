@@ -16,7 +16,7 @@
         today,
         onClear,
         onSelectAll,
-        onMove,
+        onMove, onPair,
         onSetDone,
         onDelete,
     }: {
@@ -26,6 +26,7 @@
         today: string;
         onClear: () => void;
         onSelectAll: () => void;
+        onPair: () => void;
         onMove: (rows: RowLike[], date: string) => Promise<void>;
         /** Marks the selected plans done, or restores rows done ahead of their day to plans. */
         onSetDone: (rows: RowLike[], done: boolean) => Promise<void>;
@@ -146,6 +147,7 @@
             {@render totals()}
             <div class="ml-auto flex items-center gap-2">
                 <CommandOnly>
+                    {#if count === 2}<Button size="sm" onclick={onPair}>Pair as transfer</Button>{/if}
                     <Button size="sm" disabled={busy} onclick={openMove}>Move</Button>
                     {#if statusAction}<Button size="sm" variant="secondary" disabled={busy} onclick={() => void toggleDone()}>{statusAction.label}</Button>{/if}
                     <Button size="sm" variant="ghost" class="text-[var(--stor-negative)]" disabled={busy} onclick={() => (confirmDeleteOpen = true)}>Delete</Button>
@@ -167,6 +169,7 @@
             {@render totals()}
         </div>
         <CommandOnly>
+            {#if count === 2}<Button size="sm" onclick={onPair}>Pair as transfer</Button>{/if}
             <div class="mt-3 grid gap-2 {statusAction ? 'grid-cols-3' : 'grid-cols-2'}">
                 {#if statusAction}<Button class="md:hidden" disabled={busy} onclick={() => void toggleDone()}>{statusAction.label === "Mark done" ? "Done" : statusAction.label}</Button>{/if}
                 <Button class={statusAction ? "max-md:!bg-transparent max-md:!text-[var(--stor-ink)] max-md:!shadow-none" : ""} disabled={busy} onclick={openMove}>Move</Button>

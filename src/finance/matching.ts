@@ -21,6 +21,8 @@ export interface MatchRow {
     bankText: string;
     assetId: string;
     counterparty: string;
+    currency?: string;
+    native?: number;
 }
 
 export interface MatchPlan {
@@ -130,6 +132,44 @@ export function counterpartyKey(counterparty: string): string {
     return '';
 }
 
+/** Index by signed money and calendar day. Return every alternative for explicit review. */
+export function transferPairs(rows: readonly MatchRow[], accounts: readonly TransferAccount[]) {
+    const indexed = new Map<string, MatchRow[]>();
+    const assets = new Map(accounts.map(a => [a.id, a]));
+    const day = (r: MatchRow) => Date.parse(r.date) / 86400000;
+    const value = (r: MatchRow) => [r.currency || 'CZK', Math.round(Math.abs(r.native ?? r.amount) * 100)].join(':');
+    for (const r of rows) {
+        if (r.amount <= 0 || !r.assetId) continue;
+        const key = value(r) + ':' + day(r);
+        const bucket = indexed.get(key) ?? [];
+        bucket.push(r);
+        indexed.set(key, bucket);
+    }
+    const pairs: (Extract<TransferSuggestion, {kind: 'pair'}> & {days: number; named: number})[] = [];
+    for (const from of rows) {
+        if (from.amount >= 0 || !from.assetId) continue;
+        const target = counterpartyKey(from.counterparty);
+        for (let offset = -2; offset <= 2; offset++) {
+            for (const to of indexed.get(value(from) + ':' + (day(from) + offset)) ?? []) {
+                if (to.assetId === from.assetId) continue;
+                const origin = counterpartyKey(to.counterparty);
+                const destKey = assets.get(to.assetId)?.accountKey;
+                const sourceKey = assets.get(from.assetId)?.accountKey;
+                // Identification hashes are opaque. Only reject contradictory, comparable IBANs.
+                if (target && destKey?.match(/^[A-Z]{2}\d{2}/) && target !== destKey ||
+                    origin && sourceKey?.match(/^[A-Z]{2}\d{2}/) && origin !== sourceKey) continue;
+                const named = Number(!!target && target === destKey) + Number(!!origin && origin === sourceKey);
+                const days = Math.abs(offset);
+                const when = days === 0 ? 'on the same day' : days + (days === 1 ? ' day apart' : ' days apart');
+                const account = assets.get(target && target === destKey ? to.assetId : from.assetId);
+                const evidence = named === 2 ? ' · both accounts match' : named ? ' · the counterparty is your ' + account?.name : '';
+                pairs.push({ kind: 'pair', from, to, days, named, amount: -from.amount, why: 'Equal amounts ' + when + evidence });
+            }
+        }
+    }
+    return pairs.sort((a, b) => b.named - a.named || a.days - b.days || b.from.date.localeCompare(a.from.date) || a.from.id.localeCompare(b.from.id) || a.to.id.localeCompare(b.to.id));
+}
+
 /**
  * Rows that look like moves between the user's own accounts, most certain first: equal opposite amounts on two
  * accounts within two days, then a counterparty that is one of the user's accounts, then cash withdrawals when a
@@ -139,30 +179,14 @@ export function suggestTransfers(rows: readonly MatchRow[], accounts: readonly T
     const used = new Set<string>();
     const out: TransferSuggestion[] = [];
     const byKey = new Map(accounts.filter((account) => account.accountKey).map((account) => [account.accountKey, account]));
-    const name = (id: string) => accounts.find((account) => account.id === id)?.name ?? 'another account';
 
-    const debits = rows.filter((row) => row.amount < 0 && row.assetId);
-    const credits = rows.filter((row) => row.amount > 0 && row.assetId);
-    const pairs: Array<{ from: MatchRow; to: MatchRow; days: number; named: boolean }> = [];
-    for (const from of debits) {
-        for (const to of credits) {
-            if (to.assetId === from.assetId || Math.abs(from.amount + to.amount) >= 0.005) continue;
-            const days = Math.abs(differenceInCalendarDays(parseISO(to.date), parseISO(from.date)));
-            if (days > 2) continue;
-            const target = byKey.get(counterpartyKey(from.counterparty));
-            pairs.push({ from, to, days, named: target?.id === to.assetId });
-        }
-    }
-    pairs.sort((a, b) => Number(b.named) - Number(a.named) || a.days - b.days || a.from.id.localeCompare(b.from.id));
+    // The compact inbox displays one Kč figure for both sides. FX differences require the full history review.
+    const pairs = transferPairs(rows, accounts).filter(pair => Math.abs(pair.from.amount + pair.to.amount) < 0.005);
     for (const pair of pairs) {
         if (used.has(pair.from.id) || used.has(pair.to.id)) continue;
         used.add(pair.from.id);
         used.add(pair.to.id);
-        const when = pair.days === 0 ? 'on the same day' : `${pair.days} ${pair.days === 1 ? 'day' : 'days'} apart`;
-        out.push({
-            kind: 'pair', from: pair.from, to: pair.to, amount: -pair.from.amount,
-            why: `Equal amounts ${when}${pair.named ? ` · the counterparty is your ${name(pair.to.assetId)}` : ''}`,
-        });
+        out.push(pair);
     }
 
     for (const row of rows) {

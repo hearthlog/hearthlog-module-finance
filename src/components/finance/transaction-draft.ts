@@ -1,3 +1,5 @@
+import type { AddCounterpartyPayload, AddFinanceReceiptPayload, AddCounterpartyEvent, AddFinanceReceiptEvent } from '@hearthlog/sdk/data';
+import { withDetails } from '../../finance/bank-details.js';
 import { addDays, format, parseISO } from "date-fns";
 import type { Transaction } from "../../data/transactions.js";
 
@@ -6,6 +8,16 @@ export const MAX_REPEAT_DAYS = 366;
 
 export interface TransactionDraft {
     id?: string;
+    asset_id?: string;
+    counterparty_id?: string;
+    note?: string;
+    tags?: string;
+    receipt_id?: string;
+    receipt_url?: string;
+    related_id?: string;
+    newParty?: AddCounterpartyPayload;
+    attachment?: AddFinanceReceiptPayload;
+    bank?: Transaction;
     name: string;
     amount: number;
     dueDate: string;
@@ -25,7 +37,7 @@ export function createTransactionDraft(
 ): TransactionDraft {
     if (!transaction) {
         return {
-            name: "",
+            name: "", asset_id: "", counterparty_id: "", note: "", tags: "", receipt_id: "", receipt_url: "", related_id: "",
             amount: 0,
             dueDate,
             category: "unknown",
@@ -36,6 +48,8 @@ export function createTransactionDraft(
 
     return {
         id: transaction.id,
+        ...metadata(transaction),
+        bank: withDetails(transaction),
         name: transaction.name ?? "",
         amount: Math.abs(transaction.amount),
         dueDate: transaction.due_date?.slice(0, 10) ?? dueDate,
@@ -118,4 +132,21 @@ export function formatDayRange(first: string, last: string): string {
     const end = parseISO(last);
     const pattern = start.getFullYear() === end.getFullYear() ? "d MMM" : "d MMM yyyy";
     return `${format(start, pattern)} – ${format(end, pattern)}`;
+}
+
+export function metadata(row: TransactionDraft | Transaction) {
+    return {
+        asset_id: row.asset_id || '', counterparty_id: row.counterparty_id || '', note: row.note || '',
+        tags: row.tags || '', receipt_id: row.receipt_id || '', receipt_url: row.receipt_url || '', related_id: row.related_id || '',
+    };
+}
+
+export function additions(draft: TransactionDraft) {
+    const events: (AddCounterpartyEvent | AddFinanceReceiptEvent)[] = [];
+    if (draft.newParty) {
+        if (!draft.newParty.name.trim()) throw new Error('Enter a counterparty name.');
+        events.push({ id: crypto.randomUUID(), timestamp: Date.now(), type: 'COUNTERPARTY_ADDED', payload: { ...draft.newParty, name:draft.newParty.name.trim() } });
+    }
+    if (draft.attachment) events.push({ id: crypto.randomUUID(), timestamp: Date.now(), type: 'FINANCE_RECEIPT_ADDED', payload: draft.attachment });
+    return events;
 }

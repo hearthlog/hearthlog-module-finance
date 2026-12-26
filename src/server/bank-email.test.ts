@@ -95,6 +95,7 @@ describe('ČSOB notification', () => {
         const transactionId = await transactionIdFor(account, 'mail:<synthetic-1@example.invalid>');
         expect(outcome.kind === 'payment' && outcome.transactionId).toBe(transactionId);
         expect(ledger.state(`transaction:${transactionId}`)).toMatchObject({
+            bank_party: 'Example s.r.o.', bank_account: '123456710/0800', variable_symbol: '42', booking_date: '2026-11-13',
             name: 'Example s.r.o.', amount: -1250.5, due_date: '2026-11-13', transaction_status: 'archived',
             transaction_category: 'unknown', review: 'new', asset_id: assetId, counterparty: 'Example s.r.o. · 123456710/0800',
         });

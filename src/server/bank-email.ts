@@ -17,6 +17,7 @@
  * an order receipt is kept as a `notice`, already dismissed.
  */
 
+import { bankDetails } from '../finance/bank-details.js';
 import type { EmailRequest, ServerIntegration, ServiceAppend } from '@hearthlog/sdk/server';
 import { normalizeAccount } from '../finance/account-keys.js';
 import { assetIdFor, bankRefFor, connectionIdFor, stableUuid as deterministicUuid, transactionIdFor } from '../finance/bank-ids.js';
@@ -219,6 +220,7 @@ async function recordPayment(context: BankMailContext, bank: BankInfo, parsed: P
     });
 
     const counterparty = [parsed.counterpartyName, parsed.counterpartyAccount ? normalizeAccount(parsed.counterpartyAccount)?.display ?? parsed.counterpartyAccount : null].filter(Boolean).join(' · ');
+    const details = bankDetails(parsed);
     const bankText = [parsed.kind, parsed.message, parsed.variableSymbol && `VS ${parsed.variableSymbol}`].filter(Boolean).join(' · ');
     await upsert(integration, 'transaction', transactionId, mailKey, now, (base) => base === undefined
         ? {
@@ -233,12 +235,13 @@ async function recordPayment(context: BankMailContext, bank: BankInfo, parsed: P
                 asset_id: assetId,
                 bank_ref: bankRef,
                 bank_text: bankText.slice(0, 500),
+                ...details,
                 counterparty: counterparty.slice(0, 300),
                 review: 'new',
             },
         }
         // Already there (a statement brought it first): the user's edits stay; only the bank's own text is refreshed.
-        : { type: 'TRANSACTION_UPDATED', payload: { bank_text: bankText.slice(0, 500) } });
+        : { type: 'TRANSACTION_UPDATED', payload: { ...details, bank_text: bankText.slice(0, 500) } });
 
     if (balance !== null) await store.writeChain(key, { balance, at, ...(shown !== null ? { shown } : {}) });
     return { kind: 'payment', transactionId, assetId, gap };
