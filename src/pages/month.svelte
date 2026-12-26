@@ -989,18 +989,14 @@
                                 }}
                                 onDelete={async (rows) => { await removeTransactions(rows.map((row) => row.id)); clearSelection(); }}
                             />
-                            <div class="ledger grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)]">
-                                <!-- Each row says its category and account itself, so the headings are for the eye only. -->
-                                <div class="ledger-head" aria-hidden="true" style:visibility={historyTab ? "hidden" : "visible"}>
-                                    <span></span><span>Date</span><span>Transaction</span><span>Category</span><span>Account</span><span class="end">Amount</span><span class="end">{show === "done" ? "" : "Balance after"}</span><span></span><span></span>
-                                </div>
+                            <div class="ledger grid min-h-0 flex-1 grid-cols-1 grid-rows-1">
                                 {#if historyTab}
                                     {#key historyIds}
                                         <TransactionHistory {today} {revision} initialIds={historyIds} initialParty={historyParty}
                                             bind:tab={historyTab} bind:query={historyQuery} refresh={refreshFinanceData} edit={editFullRow}/>
                                     {/key}
                                 {/if}
-                                <div class="col-start-1 row-start-2 min-h-0 min-w-0" style:visibility={historyTab ? "hidden" : "visible"} inert={!!historyTab}>
+                                <div class="col-start-1 row-start-1 min-h-0 min-w-0" style:visibility={historyTab ? "hidden" : "visible"} inert={!!historyTab}>
                                     {#key show}
                                         <EndlessTimeline
                                             bind:this={timeline}
@@ -1164,23 +1160,6 @@
         color: var(--stor-action-text, #fff);
         font-size: 11px;
     }
-    .ledger {
-        container: finance-ledger / inline-size;
-        --finance-ledger-columns: 1.5rem 4rem minmax(0, 2.4fr) minmax(0, 1.2fr) minmax(0, 1fr) 7rem 9.5rem 6rem 2.25rem;
-    }
-    .ledger-head { display: none; }
-    @container finance-ledger (min-width: 900px) {
-        .ledger-head {
-            display: grid;
-            grid-template-columns: var(--finance-ledger-columns);
-            column-gap: 0.75rem;
-            padding: 0.25rem 1rem;
-            font-size: 12px;
-            line-height: 18px;
-            font-weight: 600;
-            color: var(--stor-muted-text);
-        }
-        .ledger-head .end { text-align: right; }
-    }
+    .ledger { container: finance-ledger / inline-size; }
     .review-chip:focus-visible { outline: 2px solid var(--stor-focus); outline-offset: 2px; }
 </style>
