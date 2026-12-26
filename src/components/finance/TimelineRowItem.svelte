@@ -15,6 +15,8 @@
         /** `new` for a bank row nobody has looked at yet. */
         review?: string;
     };
+    /** This row's stretch of the balance line, as shares of its width: entering from above, at the row, leaving below. */
+    export type BalanceThread = { from: number; at: number; to: number; floor: number | null };
     export type BalanceTone = "default" | "low" | "below";
 </script>
 
@@ -39,6 +41,7 @@
         divider = false,
         balance = null,
         balanceTone = "default",
+        thread = null,
         selected = false,
         busy = false,
         highlighted = false,
@@ -58,6 +61,8 @@
         /** The running balance after this row, for plans. */
         balance?: number | null;
         balanceTone?: BalanceTone;
+        /** Drawn beside the balance when the ledger has room for its columns. */
+        thread?: BalanceThread | null;
         selected?: boolean;
         busy?: boolean;
         highlighted?: boolean;
@@ -107,6 +112,7 @@
     class:selected
     class:highlighted
     class:flash
+    class:markable
     data-row-id={row.id}
     data-kind={row.kind}
     data-date={row.date}
@@ -138,10 +144,22 @@
             <span class="category">{#if planned}<Badge class="planned-badge">Planned</Badge>{/if}{categoryLabel(row.category)}{#if account}<span class="account" title={account.name}> · {account.name}</span>{/if}</span>
         {/if}
     </button>
+    <!-- The ledger's own columns; narrower lists say this under the name. -->
+    <span class="cell-category">{categoryLabel(row.category)}</span>
+    <span class="cell-account">{account?.name ?? ""}</span>
     <div class="cell-amount">
         <span class="amount" class:income={row.amount > 0}>{formatAmount(row.amount, { signed: true })}</span>
-        {#if balance !== null}<span class="balance {balanceTone}" title={balanceTitle} data-balance>{formatAmount(balance)}</span>{/if}
+        {#if balance !== null}<span class="balance {balanceTone}" title={balanceTitle} data-balance>{#if balanceTone !== "default"}<span class="low-tag">Lowest</span>{/if}{formatAmount(balance)}</span>{/if}
     </div>
+    {#if thread}
+        <span class="thread" aria-hidden="true">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                {#if thread.floor !== null}<path class="floor" d="M{thread.floor} 0V100" />{/if}
+                <path d="M{thread.from} 0L{thread.at} 50L{thread.to} 100" />
+            </svg>
+            {#if balance !== null}<i class={balanceTone} style:left="{thread.at}%"></i>{/if}
+        </span>
+    {/if}
     <div class="cell-end">
         {#if row.paused && plans}
             <CommandOnly>
@@ -295,6 +313,50 @@
     }
     .done-button:hover { box-shadow: var(--stor-control-shadow-hover); }
     .done-button:disabled { opacity: 0.45; }
+    .cell-category, .cell-account, .thread, .low-tag { display: none; }
+    /* With room for columns the list is a ledger: one short line per row, and the balance ahead drawn beside it.
+       The column headings in month.svelte use the same template. */
+    @container finance-ledger (min-width: 900px) {
+        .timeline-row { grid-template-columns: var(--finance-ledger-columns); min-height: 2.5rem; font-size: 13px; }
+        .timeline-row > * { grid-row: 1; }
+        .tile, .category { display: none; }
+        .cell-check { grid-column: 1; }
+        .check-hit { min-height: 0; }
+        .cell-date { grid-column: 2; flex-direction: row; align-items: baseline; gap: 0.375rem; }
+        .weekday { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+        .daynum { font: inherit; font-size: 13px; letter-spacing: 0; }
+        .cell-main { grid-column: 3; padding: 0; }
+        /* The name's button covers the row, so a click anywhere opens it; the row's other controls sit above it. */
+        .cell-main::after { content: ""; position: absolute; inset: 0; }
+        .cell-check, .cell-end, .cell-menu { z-index: 1; }
+        .markable .cell-main { padding-right: 4.75rem; }
+        .cell-category, .cell-account { display: block; overflow: hidden; color: var(--stor-muted-text); text-overflow: ellipsis; white-space: nowrap; }
+        .cell-category { grid-column: 4; }
+        .cell-account { grid-column: 5; }
+        .cell-amount { display: contents; }
+        .amount { grid-column: 6; grid-row: 1; text-align: right; }
+        .balance { grid-column: 7; grid-row: 1; font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; color: var(--stor-muted-text); }
+        .amount { font-variant-numeric: tabular-nums; }
+        .low-tag { display: inline-block; margin-right: 0.375rem; padding: 0 7px; border-radius: 999px; background: var(--stor-accent-soft); font-size: 11px; line-height: 17px; color: var(--stor-accent-text); }
+        .balance.below .low-tag { background: var(--stor-warning-soft); color: var(--stor-warning); }
+        .thread { position: relative; display: block; grid-column: 8; align-self: stretch; }
+        .thread svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+        .thread path { fill: none; stroke: var(--stor-action); stroke-opacity: 0.6; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+        .thread .floor { stroke: var(--stor-border-strong); stroke-opacity: 1; stroke-width: 1; stroke-dasharray: 2 4; }
+        .thread i { position: absolute; top: 50%; width: 4px; height: 4px; border-radius: 50%; background: var(--stor-action); transform: translate(-50%, -50%); }
+        .thread i:is(.low, .below) { width: 7px; height: 7px; background: var(--stor-ink); }
+        .thread i.below { background: var(--stor-warning); }
+        .cell-end { grid-column: 3; justify-self: end; }
+        .paused .cell-end { grid-column: 7 / 9; }
+        .paused .thread { display: none; }
+        /* A plan that looks paid says so across the category and account columns. */
+        .paused .cell-main { flex-direction: row; align-items: center; justify-content: flex-start; grid-column: 3 / 6; gap: 0.75rem; }
+        .paused .name-line { flex: none; max-width: 50%; }
+        .paused .category { display: flex; }
+        .paused .cell-category, .paused .cell-account { display: none; }
+        .cell-menu { grid-column: 9; }
+        .cell-menu :global(button) { height: 2rem; }
+    }
     @media (max-width: 639px) {
         .timeline-row {
             --check: 2.5rem;

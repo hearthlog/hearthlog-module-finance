@@ -12,7 +12,7 @@
 
 /* History and the extra transaction fields share a compact, container-responsive form. */
 .fh { color:var(--stor-ink); font-size:14px; container-type:inline-size; min-width:0; overflow-wrap:anywhere; }
-.fh-history { grid-area:1/1; z-index:1; flex:1; min-height:0; overflow:auto; padding:0 12px 110px; overscroll-behavior:contain; }
+.fh-history { grid-area:1/1/3/2; z-index:1; flex:1; min-height:0; overflow:auto; padding:0 12px 110px; overscroll-behavior:contain; }
 .fh fieldset { min-width:0; }
 .fh .fh-bar, .fh .fh-line, .fh .fh-row, .fh label.fh-check { display:flex; align-items:center; gap:8px; }
 .fh .fh-bar { flex-wrap:wrap; margin:8px 0; justify-content:space-between; }

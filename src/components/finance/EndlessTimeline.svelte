@@ -2,6 +2,7 @@
     import { untrack } from "svelte";
     import { EndlessList, type EndlessBehavior, type EndlessBlock, type EndlessPosition, type EndlessTarget, type EndlessView } from "@hearthlog/sdk/endless";
     import { monthAxis, monthKeyOf, nearestKey } from "@hearthlog/sdk/axis";
+    import type { BalanceRange, MonthFlow } from "../../data/finance-timeline.js";
     import { MONTH_SPAN, type MonthBounds, type TimelineShow } from "../../finance/timeline.js";
     import MonthSection from "./MonthSection.svelte";
     import type { RowLike } from "./TimelineRowItem.svelte";
@@ -21,6 +22,8 @@
         bounds,
         floor,
         available,
+        range,
+        flow = null,
         selectedIds,
         busyId = null,
         flashId = null,
@@ -44,6 +47,10 @@
         bounds: MonthBounds;
         floor: number;
         available: number;
+        /** One scale for the balance line down the ledger, across every plan. */
+        range: BalanceRange;
+        /** All of today's month, done and planned, for its heading. */
+        flow?: MonthFlow | null;
         selectedIds: Set<string>;
         busyId?: string | null;
         flashId?: string | null;
@@ -152,6 +159,8 @@
             {show}
             {floor}
             {available}
+            {range}
+            {flow}
             {selectedIds}
             {busyId}
             {flashId}
