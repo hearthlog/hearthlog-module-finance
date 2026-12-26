@@ -17,7 +17,9 @@ export function toMatchRow(row: Transaction): MatchRow {
         name: row.name ?? '',
         bankText: row.bank_text ?? '',
         assetId: row.asset_id ?? '',
-        counterparty: row.counterparty ?? '',
+        counterparty: row.bank_account || row.counterparty || '',
+        currency: row.native_currency || 'CZK',
+        native: row.native_amount ?? undefined,
     };
 }
 

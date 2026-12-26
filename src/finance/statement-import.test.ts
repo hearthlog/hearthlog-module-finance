@@ -49,8 +49,9 @@ describe('Air Bank statement', () => {
 
     it('names its rows the way the mails do, so a row a mail brought is already there', async () => {
         const fromMail = await transactionIdFor(ACCOUNT, 'airbank:100000000003');
-        const plan = await planFromParsed(airBankStatement(), [linked], { ids: new Set([fromMail]), rows: [] });
+        const plan = await planFromParsed(airBankStatement(), [linked], { ids: new Set([fromMail]), rows: [{ id: fromMail, bank_ref: 'airbank:100000000003' } as Transaction] });
         expect(plan.asset?.id).toBe('air');
+        expect(plan.rows[2]?.enrich).toBe(true);
         expect(plan.rows.map((entry) => [entry.row.reference, entry.status])).toEqual([
             ['100000000001', 'new'], ['100000000002', 'new'], ['100000000003', 'exists'],
         ]);

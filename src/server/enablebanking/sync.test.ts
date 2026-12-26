@@ -53,7 +53,7 @@ function fakeEnableBanking(options: FakeOptions = {}) {
                 return Response.json({
                     continuation_key: 'page-2',
                     transactions: [
-                        { entry_reference: 'r1', status: 'BOOK', booking_date: '2026-11-18', credit_debit_indicator: 'DBIT', transaction_amount: { amount: '12.00', currency: 'EUR' }, creditor: { name: 'Café' } },
+                        { entry_reference: 'r1', status: 'BOOK', booking_date: '2026-11-18', credit_debit_indicator: 'DBIT', transaction_amount: { amount: '12.00', currency: 'EUR' }, creditor: { name: 'Café' }, creditor_account: { iban: 'CZ8303000000000123456702' } },
                         { entry_reference: 'p1', status: 'PDNG', booking_date: '2026-11-20', credit_debit_indicator: 'DBIT', transaction_amount: { amount: '5.00', currency: 'EUR' } },
                     ],
                 });
@@ -119,7 +119,7 @@ describe('linking Revolut', () => {
             name: 'Revolut EUR', amount: 10_312.5, native_amount: 412.5, currency: 'EUR', balance_type: 'ITAV', provider: 'enable_banking', account_hash: IBAN,
         });
         const coffee = await transactionIdFor(IBAN, 'eb:r1');
-        expect(ledger.state(`transaction:${coffee}`)).toMatchObject({ name: 'Café', amount: -300, native_amount: -12, native_currency: 'EUR', due_date: '2026-11-18', review: 'new', asset_id: assetId });
+        expect(ledger.state(`transaction:${coffee}`)).toMatchObject({ name: 'Café', bank_party: 'Café', bank_account:'CZ8303000000000123456702', exchange_rate: '25', amount: -300, native_amount: -12, native_currency: 'EUR', due_date: '2026-11-18', review: 'new', asset_id: assetId });
         // Pending entries stay out until booked.
         expect([...ledger.events.keys()].filter((key) => key.startsWith('transaction:'))).toHaveLength(2);
         const connection = ledger.state(`bank_connection:${await connectionIdFor('revolut', 'revolut')}`);

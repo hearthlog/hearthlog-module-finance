@@ -15,6 +15,7 @@
     let added = $state<number | null>(null);
 
     const fresh = $derived(plan?.rows.filter((row) => row.status === "new").length ?? 0);
+    const enrich = $derived(plan?.rows.filter(entry => entry.enrich).length ?? 0);
     const there = $derived(plan ? plan.rows.length - fresh : 0);
     const failed = $derived(plan?.checks.filter((check) => !check.ok) ?? []);
     const period = $derived(plan?.period.from && plan.period.to ? `${format(parseISO(plan.period.from), "d MMM")} – ${format(parseISO(plan.period.to), "d MMM yyyy")}` : "");
@@ -71,6 +72,7 @@
             {:else}
                 <p>{fresh} new {fresh === 1 ? "row" : "rows"} for {plan.asset.name}{there ? `, ${there} already there from emails or an earlier import` : ""}. Rows before this month arrive reviewed.</p>
             {/if}
+            {#if enrich}<p>{enrich} existing payments {added === null ? "can receive" : "checked for"} missing bank details.</p>{/if}
             {#if failed.length}
                 <ul class="checks">
                     {#each failed as check (check.label)}<li>{check.label}: {check.detail}</li>{/each}
@@ -79,7 +81,7 @@
         </div>
         {#if plan.asset && added === null}
             <CommandOnly>
-                <Button size="sm" disabled={busy || fresh === 0} onclick={run}>{fresh === 0 ? "Nothing new to import" : `Import ${fresh} ${fresh === 1 ? "row" : "rows"}`}</Button>
+                <Button size="sm" disabled={busy || (fresh === 0 && !enrich)} onclick={run}>{fresh === 0 ? enrich ? "Fill missing details" : "Nothing new to import" : `Import ${fresh} ${fresh === 1 ? "row" : "rows"}`}</Button>
             </CommandOnly>
         {/if}
     {/if}

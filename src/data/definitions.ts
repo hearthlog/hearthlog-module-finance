@@ -108,6 +108,27 @@ export const ENTITY_DEFINITIONS: EntityDefinition[] = [
             // What the bank wrote; `name` starts as a cleaned copy and is the user's.
             { name: "bank_text", type: "string", payloadKey: "bank_text", default: "", optionalInPayload: true },
             { name: "counterparty", type: "string", payloadKey: "counterparty", default: "", optionalInPayload: true },
+            // Keep the original bank strings above for replay and search. References and symbols may have leading zeros.
+            { name: "bank_party", type: "string", payloadKey: "bank_party", default: "", optionalInPayload: true },
+            { name: "bank_account", type: "string", payloadKey: "bank_account", default: "", optionalInPayload: true },
+            { name: "bank_message", type: "string", payloadKey: "bank_message", default: "", optionalInPayload: true },
+            { name: "bank_kind", type: "string", payloadKey: "bank_kind", default: "", optionalInPayload: true },
+            { name: "variable_symbol", type: "string", payloadKey: "variable_symbol", default: "", optionalInPayload: true },
+            { name: "constant_symbol", type: "string", payloadKey: "constant_symbol", default: "", optionalInPayload: true },
+            { name: "specific_symbol", type: "string", payloadKey: "specific_symbol", default: "", optionalInPayload: true },
+            { name: "booking_date", type: "string", payloadKey: "booking_date", default: "", optionalInPayload: true },
+            { name: "execution_date", type: "string", payloadKey: "execution_date", default: "", optionalInPayload: true },
+            { name: "original_amount", type: "string", payloadKey: "original_amount", default: "", optionalInPayload: true },
+            { name: "exchange_rate", type: "string", payloadKey: "exchange_rate", default: "", optionalInPayload: true },
+            // User annotations never get overwritten by bank sync.
+            { name: "counterparty_id", type: "string", payloadKey: "counterparty_id", default: "", optionalInPayload: true },
+            { name: "note", type: "string", payloadKey: "note", default: "", optionalInPayload: true },
+            { name: "tags", type: "string", payloadKey: "tags", default: "", optionalInPayload: true },
+            { name: "receipt_id", type: "string", payloadKey: "receipt_id", default: "", optionalInPayload: true },
+            { name: "receipt_url", type: "string", payloadKey: "receipt_url", default: "", optionalInPayload: true },
+            { name: "related_id", type: "string", payloadKey: "related_id", default: "", optionalInPayload: true },
+            { name: "transfer_before", type: "string", payloadKey: "transfer_before", default: "", optionalInPayload: true },
+            { name: "transfer_note", type: "string", payloadKey: "transfer_note", default: "", optionalInPayload: true },
             // `new` until the user has looked at a bank row, then `reviewed`; empty for hand-kept rows.
             { name: "review", type: "string", payloadKey: "review", default: "", optionalInPayload: true },
             // A bank row's suggested plan. While set, that plan looks paid and leaves the forecast.
@@ -138,7 +159,32 @@ export const ENTITY_DEFINITIONS: EntityDefinition[] = [
                 columns: ["transaction_status"],
             },
             { name: "idx_transactions_plan_match", columns: ["tenant_id", "log_id", "plan_match"] },
+            { name: "idx_transactions_party", columns: ["tenant_id", "log_id", "counterparty_id"] },
+            { name: "idx_transactions_transfer", columns: ["tenant_id", "log_id", "transfer_id"] },
             { name: "idx_transactions_bank_ref", columns: ["tenant_id", "log_id", "bank_ref"] },
+        ],
+    },
+    {
+        name: "counterparty",
+        feature: "finance",
+        table: "counterparties",
+        fields: [
+            { name: "name", type: "string", required: true },
+            { name: "aliases", type: "string", payloadKey: "aliases", default: "", optionalInPayload: true },
+            { name: "accounts", type: "string", payloadKey: "accounts", default: "", optionalInPayload: true },
+            { name: "preferred_category", type: "string", payloadKey: "preferred_category", default: "", optionalInPayload: true },
+            { name: "notes", type: "string", payloadKey: "notes", default: "", optionalInPayload: true },
+            { name: "merged_into", type: "string", payloadKey: "merged_into", default: "", optionalInPayload: true },
+        ],
+    },
+    {
+        // Keep file contents out of ordinary transaction reads.
+        name: "finance_receipt",
+        feature: "finance",
+        table: "finance_receipts",
+        fields: [
+            { name: "name", type: "string", required: true },
+            { name: "content", type: "string", required: true },
         ],
     },
     {

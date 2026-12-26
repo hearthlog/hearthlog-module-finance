@@ -5,7 +5,7 @@ import { getEntityDDLForTables, type Transaction } from '@hearthlog/sdk/data';
 import { createReadModelSession, type ReadModelDatabase } from '@hearthlog/sdk/testing';
 import { createTimelineRepository } from './finance-timeline.js';
 import { createTransactionRepository } from './transactions.js';
-import { acceptRows, confirmPlan, confirmTransfer, declinePlan, splitTransfer, transferIdFor, type ReviewEvent } from '../finance/review-commands.js';
+import { acceptRows, confirmPlan, confirmTransfer, declinePlan, splitTransfer, transferIdFor, unpair, type ReviewEvent } from '../finance/review-commands.js';
 
 /**
  * The forecast must say the same thing however a looks-paid plan is resolved: confirming settles it once, declining
@@ -69,7 +69,7 @@ function open() {
         const value = await timeline.getOutlook({ today: TODAY });
         return { available: value.available, end: value.end, low: value.low.amount };
     };
-    return { apply, row, outlook, transactions, timeline };
+    return { apply, row, outlook, transactions, timeline, tx };
 }
 
 describe('a looks-paid plan', () => {
@@ -142,4 +142,21 @@ describe('accepting rows', () => {
         db.apply(decision.undo);
         expect(await db.transactions.countReview()).toEqual({ pending: 2, unmatched: 1 });
     });
+});
+
+it('keeps the original account amounts and reverses the effect on monthly flow after unpair', async () => {
+    const db = open();
+    db.tx({ id: 'deposit', name: 'Cash deposit', amount: 2_000, due_date: '2026-11-20', transaction_status: 'archived', transaction_category: 'income', asset_id: 'cash' });
+    const flow = () => db.timeline.getMonthFlow({ month: '2026-11', today: TODAY });
+    const before = await flow();
+    const balance = await db.outlook();
+    const rows = [await db.row('atm'), await db.row('deposit')];
+    db.apply(confirmTransfer(rows, 'transfer-1').events);
+    const paired = await flow();
+    expect(paired.income).toBe(before.income - 2_000);
+    expect(paired.expense).toBe(before.expense + 2_000);
+    expect(await db.outlook()).toEqual(balance);
+    db.apply(unpair([await db.row('atm'), await db.row('deposit')]));
+    expect(await flow()).toEqual(before);
+    expect(await db.outlook()).toEqual(balance);
 });

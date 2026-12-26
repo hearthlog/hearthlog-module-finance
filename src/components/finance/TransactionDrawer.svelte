@@ -2,6 +2,8 @@
     const drawerId = $props.id();
     const drawerFormId0 = drawerId + "-0";
 
+    import TransactionDetails from "./TransactionDetails.svelte";
+    import type { Asset } from "@hearthlog/sdk/data";
     import { Drawer } from "@hearthlog/sdk/ui";
     import { AmountField, Button, Field } from "@hearthlog/sdk/ui";
     import { DatePicker } from "@hearthlog/sdk/ui";
@@ -28,13 +30,16 @@
 
     let {
         show,
-        initialDraft,
+        initialDraft, assets, history, navigate,
         onClose,
         onSave,
         onDelete,
     }: {
         show: boolean;
         initialDraft: TransactionDraft;
+        assets: Asset[];
+        history: (ids: string[], party: string) => void;
+        navigate: (id: string) => void;
         onClose: () => void;
         /** Saves one transaction, or one per day for a daily repeat. */
         onSave: (drafts: TransactionDraft[]) => Promise<void>;
@@ -61,6 +66,7 @@
         direction: "expense",
     });
     let saving = $state(false);
+    let reading = $state(false);
     const today = $derived(show ? format(appClock.now(), "yyyy-MM-dd") : "");
     // Earlier days are done by their date; an entry for today asks whether it
     // already happened. An explicit choice sticks while the date changes.
@@ -238,7 +244,7 @@
 
     async function submit(event: SubmitEvent) {
         event.preventDefault();
-        if (saving) return;
+        if (saving || reading) return;
         if (!form.name.trim()) {
             errorMessage = "Enter a transaction name.";
             return;
@@ -407,6 +413,11 @@
             </label>
         {/if}
 
+        {#if show}
+            {#key initialDraft}
+                <TransactionDetails bind:form bind:reading {assets} {history} {navigate} choose={chooseCategory}/>
+            {/key}
+        {/if}
         {#if !initialDraft.id && anyDone}
             <div class="rounded-xl bg-[var(--stor-info-soft)] px-3 py-2 max-md:order-6 text-xs leading-5 text-[var(--stor-muted-text)]">Done transactions go straight to history and don’t change your current assets.</div>
         {/if}
@@ -441,7 +452,7 @@
             <Button
                 type="submit" form={drawerFormId0}
                 data-testid="save-transaction"
-                disabled={saving}
+                disabled={saving || reading}
             >
                 {saving ? "Saving..." : saveLabel}
             </Button>

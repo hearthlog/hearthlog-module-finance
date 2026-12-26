@@ -4,7 +4,7 @@
  * same entities the mail provider writes: one asset per account, named by its account number so a renewed approval
  * keeps it, and one done, unreviewed row per booked entry. Pending entries stay out of the ledger until booked.
  *
- * Every fetch returns the last week again, so the approval remembers what it has written: a row whose bank text did
+ * Every fetch returns the last week again, so the approval remembers what it has written: a row whose bank details did
  * not change is skipped, and unchanged figures are stamped again at most once an hour. That memory is saved every few
  * writes. A run that stops halfway (the gateway limits how many calls one run may make) goes on from there next time.
  *
@@ -12,6 +12,7 @@
  * still work), an ended approval stops the sync and freezes the balances.
  */
 
+import { bankDetails } from '../../finance/bank-details.js';
 import { addHours, format, parseISO, subDays } from 'date-fns';
 import type { ServerIntegration } from '@hearthlog/sdk/server';
 import { assetIdFor, connectionIdFor, stableUuid, transactionIdFor } from '../../finance/bank-ids.js';
@@ -140,7 +141,14 @@ export async function syncSession(context: SyncContext): Promise<SyncOutcome> {
                 returned.add(transactionId);
                 if (row.date > latest) latest = row.date;
                 const bankText = (row.bank_text ?? '').slice(0, 500);
-                const digest = await stableUuid('finance-bank-text', bankText);
+                const accountInfo = entry.credit_debit_indicator === 'DBIT' ? entry.creditor_account : entry.debtor_account;
+                const details = bankDetails({
+                    counterpartyName: row.counterparty,
+                    counterpartyAccount: typeof accountInfo?.iban === 'string' ? accountInfo.iban : null,
+                    message: row.bank_text, kind: entry.bank_transaction_code?.description,
+                    bookingDate: entry.booking_date, executionDate: entry.transaction_date,
+                });
+                const digest = await stableUuid('finance-bank-text', bankText, JSON.stringify(details));
                 if (known.rows[transactionId] === digest) continue;
                 const foreign = rowCurrency === 'CZK' ? {} : { native_amount: row.amount, native_currency: rowCurrency };
                 await upsert(integration, 'transaction', transactionId, mailKey, now, (base) => base === undefined
@@ -149,10 +157,11 @@ export async function syncSession(context: SyncContext): Promise<SyncOutcome> {
                         payload: {
                             name: row.name, amount: round2(row.amount * rowRate), due_date: row.date, transaction_status: 'archived',
                             transaction_category: 'unknown', category_source: '', asset_id: assetId, bank_ref: `eb:${row.bank_ref}`,
+                            ...details, ...(rowCurrency === 'CZK' ? {} : { exchange_rate: String(rowRate) }),
                             bank_text: bankText, counterparty: (row.counterparty ?? '').slice(0, 300), review: 'new', ...foreign,
                         },
                     }
-                    : { type: 'TRANSACTION_UPDATED', payload: { bank_text: bankText } });
+                    : { type: 'TRANSACTION_UPDATED', payload: { bank_text: bankText, ...details } });
                 known.rows[transactionId] = digest;
                 written += 1;
                 await wrote();
