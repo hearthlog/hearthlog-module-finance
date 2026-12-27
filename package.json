@@ -1,6 +1,6 @@
 {
   "name": "@hearthlog/module-finance",
-  "version": "1.13.1",
+  "version": "1.14.0",
   "license": "AGPL-3.0-only",
   "type": "module",
   "exports": {
@@ -22,7 +22,7 @@
   },
   "peerDependencies": {
     "@hearthlog/contracts": "^0.13.21",
-    "@hearthlog/sdk": "^0.13.21"
+    "@hearthlog/sdk": "^0.13.40"
   },
   "repository": {
     "type": "git",

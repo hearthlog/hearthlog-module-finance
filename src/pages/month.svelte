@@ -25,6 +25,8 @@
     import { CommandOnly } from "@hearthlog/sdk/ui";
     import { MobilePageAction } from "@hearthlog/sdk/ui";
     import BudgetPlans from "../components/finance/BudgetPlans.svelte";
+    import BudgetGlance from "../components/finance/BudgetGlance.svelte";
+    import type { RecurringRuleMap } from "../finance/recurring.js";
     import AccountsPanel from "../components/finance/AccountsPanel.svelte";
     import EndlessTimeline from "../components/finance/EndlessTimeline.svelte";
     import TransactionSelectionBar from "../components/finance/TransactionSelectionBar.svelte";
@@ -790,6 +792,21 @@
         setAddress((url) => url.searchParams.delete("newTransaction"));
     });
 
+    let budgetPlansRef = $state<ReturnType<typeof BudgetPlans>>();
+    let budgetRecurringRules = $state<RecurringRuleMap>({});
+    let activeTimelinePlanId = $state<string | null>(null);
+    const activeBudgetPlan = $derived(
+        view.budgetPlans.find((plan) => plan.id === view.selectedPlanId) ?? view.budgetPlans[0] ?? null,
+    );
+    const budgetAutoScheduledCount = $derived(
+        [...view.budgetIncomeItems, ...view.budgetExpenseItems].filter(
+            (item) => budgetRecurringRules[item.id]?.enabled,
+        ).length,
+    );
+    const effectiveActiveTimelinePlanId = $derived(
+        activeTimelinePlanId ?? view.budgetPlans[0]?.id ?? null,
+    );
+
     function handleKeydown(event: KeyboardEvent): void {
         if (historyTab || drawerOpen || isBudgetTab || event.metaKey || event.ctrlKey || event.altKey) return;
         const target = event.target as HTMLElement;
@@ -854,9 +871,35 @@
 {/snippet}
 
 <!-- The transactions fit the screen at every size, so the list is the only thing that scrolls. -->
-<div class="flex min-h-0 flex-col {isBudgetTab ? 'lg:h-full' : 'h-full'}">
+<div class="flex min-h-0 flex-col h-full">
     <PageHeader title="Finance" class="stor-module-header shrink-0 max-md:sr-only" tabs={financeNavigation}>
-        {#if !isBudgetTab}
+        {#if isBudgetTab}
+            {#if activeBudgetPlan}
+                <BudgetGlance
+                    plan={activeBudgetPlan}
+                    incomeCount={view.budgetIncomeItems.length}
+                    expenseCount={view.budgetExpenseItems.length}
+                    autoScheduledCount={budgetAutoScheduledCount}
+                    isTimelineActive={activeBudgetPlan.id === effectiveActiveTimelinePlanId}
+                    onSetActive={() => void budgetPlansRef?.setActivePlan(activeBudgetPlan.id)}
+                    onRename={() => budgetPlansRef?.openPlanDrawer("rename")}
+                    onDuplicate={() => budgetPlansRef?.openPlanDrawer("duplicate")}
+                    onCreate={() => budgetPlansRef?.openPlanDrawer("create")}
+                    onDelete={() => budgetPlansRef?.requestDeletePlan()}
+                />
+            {/if}
+            <CommandOnly>
+                {#if activeBudgetPlan}
+                    <Button class="hidden lg:inline-flex" data-testid="open-budget-item-drawer" data-stor-new shortcut="N" onclick={() => budgetPlansRef?.openAddItem("expense")}>
+                        <IconPlus class="h-4 w-4" /> Add item
+                    </Button>
+                {:else}
+                    <Button class="hidden lg:inline-flex" data-stor-new shortcut="N" onclick={() => budgetPlansRef?.openPlanDrawer("create")}>
+                        <IconPlus class="h-4 w-4" /> New plan
+                    </Button>
+                {/if}
+            </CommandOnly>
+        {:else}
             <!-- Phones have the glance figure in the top bar and its Accounts sheet instead. -->
             {#if !phone.current}
                 <AccountsPanel
@@ -883,6 +926,9 @@
 
     {#if isBudgetTab}
         <BudgetPlans
+            bind:this={budgetPlansRef}
+            bind:recurringRules={budgetRecurringRules}
+            bind:activeTimelinePlanId={activeTimelinePlanId}
             plans={view.budgetPlans}
             incomeItems={view.budgetIncomeItems}
             expenseItems={view.budgetExpenseItems}
@@ -891,6 +937,7 @@
             expenseSort={view.expenseSort}
             {today}
             categoryActuals={view.categoryActuals}
+            loading={!shown}
         />
     {:else}
         <div class="flex min-h-0 flex-1 flex-col gap-2 px-2.5 pt-1 pb-2 md:pt-0 sm:gap-3 sm:px-3 sm:pb-3">
