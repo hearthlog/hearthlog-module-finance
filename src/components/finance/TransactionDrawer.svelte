@@ -53,7 +53,6 @@
     // The phone form layout is the form layout at every width (docs/design-concepts/desktop-backport-2026-10-05).
     const phone = { current: true };
     let moreOpen = $state(false);
-    let pickDate = $state(false);
     let allCategories = $state(false);
     const chip = (on: boolean) => `h-9 rounded-full px-3.5 text-sm font-medium ${on ? "bg-[var(--stor-accent-soft)] font-semibold text-[var(--stor-accent-strong)]" : "bg-[var(--stor-surface-raised)] text-[var(--stor-ink)] shadow-[var(--stor-elevation-2)] hover:shadow-[var(--stor-control-shadow-hover)]"}`;
     let topCategories = $state<string[]>([]);
@@ -103,6 +102,11 @@
                 ? `${allDone ? "Record" : anyDone ? "Add" : "Plan"} ${entries.length} transactions`
                 : resolvedStatus === "archived" ? "Record transaction" : "Plan transaction",
     );
+    const deleteNote = $derived.by(() => {
+        if (!initialDraft.dueDate) return "";
+        const amount = formatMoney(initialDraft.direction === "expense" ? -Math.abs(initialDraft.amount) : Math.abs(initialDraft.amount), { signed: true });
+        return `${initialDraft.status === "archived" ? "Done" : "Planned for"} ${format(parseISO(initialDraft.dueDate), "EEE d MMM yyyy")} · ${amount}`;
+    });
     let errorMessage = $state("");
     let loadedKey = "";
     const AUTO_SUGGEST_DELAY_MS = 700;
@@ -186,7 +190,6 @@
             repeatDays = 7;
             errorMessage = "";
             moreOpen = false;
-            pickDate = false;
             allCategories = false;
             resetSuggestion();
         }
@@ -299,7 +302,17 @@
     {onClose}
 >
     <form id={drawerFormId0} class="flex flex-col gap-4" onsubmit={submit}>
-        <Label class="block max-md:order-2">
+        <Field label="Amount" htmlFor="{drawerId}-amount" labelClass="max-md:sr-only" hintClass="max-md:hidden" hint="Type 1200+84 to add. Expense or Income sets the direction.">
+            <AmountField
+                id="{drawerId}-amount"
+                data-testid="transaction-amount"
+                bind:value={() => form.amount || null, (value) => (form.amount = value ?? 0)}
+                bind:direction={form.direction}
+                onblur={() => void suggest()}
+            />
+        </Field>
+
+        <Label class="block">
             Name
             <Input
                 autofocus
@@ -312,33 +325,16 @@
             />
         </Label>
 
-        <Field class="max-md:order-1" label="Amount" htmlFor="{drawerId}-amount" labelClass="max-md:sr-only" hintClass="max-md:hidden" hint="Type 1200+84 to add. Expense or Income sets the direction.">
-            <AmountField
-                id="{drawerId}-amount"
-                data-testid="transaction-amount"
-                bind:value={() => form.amount || null, (value) => (form.amount = value ?? 0)}
-                bind:direction={form.direction}
-                onblur={() => void suggest()}
-            />
-        </Field>
-
-        <div class="grid gap-3 max-md:order-3 sm:grid-cols-2">
+        <div class="grid gap-3">
             <div class="block">
                 <span class="text-sm font-medium text-[var(--stor-ink)]" id="{drawerId}-day">Date</span>
                 <div class="mt-1.5 flex flex-wrap gap-2" role="group" aria-labelledby="{drawerId}-day">
-                    <button type="button" class={chip(form.dueDate === today)} aria-pressed={form.dueDate === today} onclick={() => { form.dueDate = today; pickDate = false; }}>Today</button>
-                    <button type="button" class={chip(form.dueDate === tomorrow)} aria-pressed={form.dueDate === tomorrow} onclick={() => { form.dueDate = tomorrow; pickDate = false; }}>Tomorrow</button>
-                    <button type="button" class="{chip(otherDay)} inline-flex items-center gap-1.5" aria-expanded={pickDate} onclick={() => (pickDate = !pickDate)}>
-                        <IconCalendar class="h-4 w-4" />{otherDay ? format(parseISO(form.dueDate), "EEE d MMM") : "Pick date"}
-                    </button>
+                    <button type="button" class={chip(form.dueDate === today)} aria-pressed={form.dueDate === today} onclick={() => (form.dueDate = today)}>Today</button>
+                    <button type="button" class={chip(form.dueDate === tomorrow)} aria-pressed={form.dueDate === tomorrow} onclick={() => (form.dueDate = tomorrow)}>Tomorrow</button>
+                    <DatePicker bind:value={form.dueDate} placeholder="Choose transaction date" triggerClass="{chip(otherDay)} inline-flex items-center gap-1.5">
+                        {#snippet trigger()}<IconCalendar class="h-4 w-4" />{otherDay ? format(parseISO(form.dueDate), "EEE d MMM") : "Pick date"}{/snippet}
+                    </DatePicker>
                 </div>
-                {#if pickDate}
-                    <DatePicker
-                        bind:value={form.dueDate}
-                        class="mt-2 text-sm"
-                        placeholder="Choose transaction date"
-                    />
-                {/if}
             </div>
             <div class="block">
                 <div class="flex items-center justify-between gap-2">
@@ -356,7 +352,7 @@
                         <button type="button" class="{chip(false)} inline-flex items-center gap-1" onclick={() => (allCategories = true)}>All<IconChevronDown class="h-4 w-4" /></button>
                     {/if}
                 </div>
-                <div class="mt-1.5 flex min-h-5 items-center" aria-live="polite">
+                <div class="flex items-center *:mt-1.5" aria-live="polite">
                     {#if appliedSuggestion}
                         <SuggestionMark
                             kind={appliedSuggestion.origin.kind}
@@ -373,12 +369,29 @@
             </div>
         </div>
 
+        {#if canHappen && phone.current}
+            <Switch
+                checked={alreadyHappened}
+                label="Already happened"
+                hint={alreadyHappened ? "Recorded as done" : series ? "Off: today's entry stays a plan" : "Off: it stays a plan for today"}
+                onCheckedChange={(value) => (happenedChoice = value)}
+            />
+        {:else if canHappen}
+            <label class="flex cursor-pointer items-start gap-3 rounded-xl bg-[var(--stor-surface-muted)] px-3 py-2.5" for="transaction-already-happened">
+                <Checkbox id="transaction-already-happened" checked={alreadyHappened} onCheckedChange={(value) => (happenedChoice = value === true)} class="mt-0.5" aria-describedby="transaction-already-happened-hint" />
+                <span class="min-w-0">
+                    <span class="block text-sm font-semibold text-[var(--stor-ink)]">Already happened</span>
+                    <span id="transaction-already-happened-hint" class="block text-xs leading-5 text-[var(--stor-muted-text)]">{happenedHint}</span>
+                </span>
+            </label>
+        {/if}
+
         {#if !initialDraft.id && phone.current && !moreOpen}
-            <button type="button" class="flex items-center gap-1 self-start text-sm font-semibold text-[var(--stor-accent-text)] max-md:order-5" aria-expanded="false" onclick={() => (moreOpen = true)}>
+            <button type="button" class="flex items-center gap-1 self-start text-sm font-semibold text-[var(--stor-accent-text)]" aria-expanded="false" onclick={() => (moreOpen = true)}>
                 Repeat<IconChevronDown class="h-4 w-4" />
             </button>
         {:else if !initialDraft.id}
-            <div class="grid gap-3 max-md:order-5 sm:grid-cols-2">
+            <div class="grid gap-3 sm:grid-cols-2">
                 <div class="block">
                     <Label id="{drawerId}-repeat">Repeat</Label>
                     <div class="stor-segmented-control mt-1.5 grid grid-cols-2 sm:h-9" role="group" aria-labelledby="{drawerId}-repeat">
@@ -403,26 +416,8 @@
                 {/if}
             </div>
             {#if seriesSummary}
-                <p class="text-xs leading-5 text-[var(--stor-muted-text)] max-md:order-5" data-testid="transaction-repeat-summary">{seriesSummary}</p>
+                <p class="text-xs leading-5 text-[var(--stor-muted-text)]" data-testid="transaction-repeat-summary">{seriesSummary}</p>
             {/if}
-        {/if}
-
-        {#if canHappen && phone.current}
-            <Switch
-                class="max-md:order-4"
-                checked={alreadyHappened}
-                label="Already happened"
-                hint={alreadyHappened ? "Recorded as done" : series ? "Off: today's entry stays a plan" : "Off: it stays a plan for today"}
-                onCheckedChange={(value) => (happenedChoice = value)}
-            />
-        {:else if canHappen}
-            <label class="flex cursor-pointer items-start gap-3 rounded-xl bg-[var(--stor-surface-muted)] px-3 py-2.5" for="transaction-already-happened">
-                <Checkbox id="transaction-already-happened" checked={alreadyHappened} onCheckedChange={(value) => (happenedChoice = value === true)} class="mt-0.5" aria-describedby="transaction-already-happened-hint" />
-                <span class="min-w-0">
-                    <span class="block text-sm font-semibold text-[var(--stor-ink)]">Already happened</span>
-                    <span id="transaction-already-happened-hint" class="block text-xs leading-5 text-[var(--stor-muted-text)]">{happenedHint}</span>
-                </span>
-            </label>
         {/if}
 
         {#if show}
@@ -431,11 +426,11 @@
             {/key}
         {/if}
         {#if !initialDraft.id && anyDone}
-            <div class="rounded-xl bg-[var(--stor-info-soft)] px-3 py-2 max-md:order-6 text-xs leading-5 text-[var(--stor-muted-text)]">Done transactions go straight to history and don’t change your current assets.</div>
+            <div class="rounded-xl bg-[var(--stor-info-soft)] px-3 py-2 text-xs leading-5 text-[var(--stor-muted-text)]">Done transactions go straight to history and don’t change your current assets.</div>
         {/if}
 
         {#if errorMessage}
-            <div class="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 max-md:order-7" role="alert">
+            <div class="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
                 {errorMessage}
             </div>
         {/if}
@@ -474,8 +469,9 @@
 
 <CommandConfirmDialog
     show={confirmDelete}
-    title="Delete transaction"
-    message={`Delete “${form.name || "this transaction"}”?`}
+    title={`Delete “${form.name || "this transaction"}”?`}
+    message={deleteNote}
+    confirmLabel="Delete"
     onConfirm={async () => {
         confirmDelete = false;
         saving = true;
