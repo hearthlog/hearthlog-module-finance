@@ -1,4 +1,3 @@
-import type { Transaction } from '@hearthlog/sdk/data';
 import { normalizeAccount } from './account-keys.js';
 
 export const bankLabels = {
@@ -15,6 +14,16 @@ export const bankLabels = {
     exchange_rate: 'Exchange rate',
 } as const;
 type BankDetails = Partial<Record<keyof typeof bankLabels, string>>;
+
+/**
+ * The transaction fields read here. The server modules import this file, so it must not name the SDK's `Transaction`:
+ * even a type import from `@hearthlog/sdk/data` brings the browser's code into the Worker's type check.
+ */
+type BankRow = { [key in keyof BankDetails]?: string | null } & {
+    counterparty?: string | null;
+    bank_ref?: string | null;
+    bank_text?: string | null;
+};
 
 interface Source {
     counterpartyName?: string | null;
@@ -51,12 +60,12 @@ export function bankDetails(source: Source): BankDetails {
     );
 }
 
-export function missingDetails(row: Transaction, details: BankDetails): BankDetails {
+export function missingDetails(row: BankRow, details: BankDetails): BankDetails {
     return Object.fromEntries(Object.entries(details).filter(([key]) => !row[key as keyof BankDetails]));
 }
 
 /** Recover only parts actually preserved by the legacy importers. due_date and name are user-editable. */
-export function legacyDetails(row: Transaction): BankDetails {
+export function legacyDetails(row: BankRow): BankDetails {
     const parts = (row.counterparty || '').split(' · ');
     const last = parts.at(-1);
     const account = normalizeAccount(last);
@@ -74,6 +83,6 @@ export function legacyDetails(row: Transaction): BankDetails {
     return missingDetails(row, details);
 }
 
-export function withDetails(row: Transaction): Transaction {
+export function withDetails<Row extends BankRow>(row: Row): Row {
     return { ...row, ...legacyDetails(row) };
 }
