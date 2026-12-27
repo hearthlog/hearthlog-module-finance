@@ -940,7 +940,7 @@
             loading={!shown}
         />
     {:else}
-        <div class="flex min-h-0 flex-1 flex-col gap-2 px-2.5 pt-1 pb-2 md:pt-0 sm:gap-3 sm:px-3 sm:pb-3">
+        <div data-motion-page class="flex min-h-0 flex-1 flex-col gap-2 px-2.5 pt-1 pb-2 md:pt-0 sm:gap-3 sm:px-3 sm:pb-3">
             <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2 sm:gap-3">
                 <div class="flex min-h-[18rem] flex-1 flex-col gap-2 sm:gap-3 lg:min-h-0">
                     <div class="hidden shrink-0 md:block lg:hidden">{@render financePeriod()}</div>
