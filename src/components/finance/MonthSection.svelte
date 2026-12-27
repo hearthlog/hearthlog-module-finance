@@ -4,10 +4,11 @@
     import type { TimelineShow } from "../../finance/timeline.js";
     import { monthKeyOf } from "@hearthlog/sdk/axis";
     import { formatAmount } from "@hearthlog/sdk/format";
-    import TimelineRowItem, { type BalanceThread, type BalanceTone, type RowLike } from "./TimelineRowItem.svelte";
+    import { balancePath, balanceScale } from "../../finance/balance-line.js";
+    import TimelineRowItem, { type BalanceTone, type RowLike } from "./TimelineRowItem.svelte";
     import type { MonthData } from "./timeline-months.svelte.js";
 
-    type RowEntry = { type: "row"; key: string; row: TimelineRow; divider: boolean; balance: number | null; tone: BalanceTone; thread: BalanceThread | null };
+    type RowEntry = { type: "row"; key: string; row: TimelineRow; divider: boolean; balance: number | null; tone: BalanceTone };
     type Entry = RowEntry | { type: "today"; key: string };
 
     let {
@@ -18,6 +19,7 @@
         floor,
         available,
         range,
+        pastRange,
         flow = null,
         selectedIds,
         busyId = null,
@@ -38,6 +40,7 @@
         floor: number;
         available: number;
         range: BalanceRange;
+        pastRange: BalanceRange;
         flow?: MonthFlow | null;
         selectedIds: Set<string>;
         busyId?: string | null;
@@ -53,8 +56,8 @@
     } = $props();
 
     /**
-     * Balances follow the Today line through the plans; done rows never carry
-     * one. Months from today's on show balances; earlier months and done
+     * Balances follow the Today line through the plans; done rows never show
+     * one as a figure. Months from today's on show balances; earlier months and done
      * history show their flows.
      */
     const tracked = $derived(show !== "done");
@@ -63,47 +66,29 @@
     const balances = $derived(tracked && (isTodayMonth || afterToday));
     const title = $derived(format(parseISO(`${monthKey}-01`), "MMMM yyyy"));
 
-    /** A balance as a share of the thread's width. The floor and zero are always on the scale. */
-    const scale = $derived.by(() => {
-        const min = Math.min(0, floor, range.min);
-        const max = Math.max(floor, range.max, available, min + 1);
-        return (amount: number) => Math.max(0, Math.min(100, ((amount - min) / (max - min)) * 100));
-    });
-
-    /** Lays out the SQL-ordered rows and carries the balance line through them. */
+    /** Lays out the SQL-ordered rows and places the Today line between them. */
     const layout = $derived.by<{ entries: Entry[] }>(() => {
         if (!data) return { entries: [] };
         const result: Entry[] = [];
         let todayPlaced = false;
         let lastDate: string | null = null;
-        let current = data.stats.start;
         const placeToday = () => {
             if (todayPlaced || !isTodayMonth) return;
             todayPlaced = true;
-            current = available;
             result.push({ type: "today", key: "today" });
             lastDate = null;
         };
         for (const row of data.rows) {
             // Below Today: plans, and rows marked done ahead of their day.
-            const projected = row.section === 1;
-            if (projected) placeToday();
-            const before = current;
-            const after = row.balanceAfter ?? current;
-            const low = row.isLow && row.balanceAfter !== null;
-            current = after;
+            if (row.section === 1) placeToday();
             const entry: RowEntry = {
                 type: "row",
                 key: row.id,
                 row,
                 divider: row.firstOfDay && lastDate !== null,
                 balance: row.balanceAfter,
-                tone: low ? (after < floor ? "below" : "low") : "default",
-                thread: tracked && projected ? { from: scale(before), at: scale(after), to: scale(after), floor: floor > 0 ? scale(floor) : null } : null,
+                tone: row.isLow && row.balanceAfter !== null ? (row.balanceAfter < floor ? "below" : "low") : "default",
             };
-            // The line bends halfway between two rows, so each row draws up to the midpoint it shares with its neighbour.
-            const above = result[result.length - 1];
-            if (entry.thread && above?.type === "row" && above.thread) above.thread.to = entry.thread.from = (above.thread.at + entry.thread.at) / 2;
             lastDate = row.date;
             result.push(entry);
         }
@@ -120,6 +105,52 @@
     const net = $derived(totals.income + totals.expense);
     /** A month after the current one holds plans only. */
     const planned = $derived(afterToday);
+
+    // The balance line runs through every month: solid from Today through the plans, dotted above it, where the
+    // balance is worked back from today's. Rows differ in height, so the points are read from the page whenever
+    // the rows or the space change.
+    const hasPast = $derived(show !== "planned" && !afterToday);
+    let section = $state<HTMLElement>();
+    let lineWidth = $state(0);
+    let lineHeight = $state(0);
+    type Mark = { amount: number; tone: BalanceTone | "now" | "past"; y: number };
+    let marks = $state.raw<Mark[]>([]);
+    $effect(() => {
+        const rows = new Map<string, Omit<Mark, "y">>();
+        for (const entry of entries) {
+            if (entry.type !== "row") continue;
+            if (entry.balance !== null) rows.set(entry.key, { amount: entry.balance, tone: entry.tone });
+            else if (entry.row.pastBalance !== null) rows.set(entry.key, { amount: entry.row.pastBalance, tone: "past" });
+        }
+        if (!section || lineWidth === 0 || lineHeight === 0) {
+            marks = [];
+            return;
+        }
+        marks = [...section.querySelectorAll<HTMLElement>("[data-row-id], [data-today-line]")].flatMap((element) => {
+            const mark = element.dataset.rowId ? rows.get(element.dataset.rowId) : { amount: available, tone: "now" as const };
+            return mark ? [{ ...mark, y: element.offsetTop + element.offsetHeight / 2 }] : [];
+        });
+    });
+    const line = $derived.by(() => {
+        if (!data || lineWidth === 0) return null;
+        // The limit is on the scale only when the balance ahead goes under it; otherwise it would flatten the line.
+        const crossed = tracked && range.min < floor;
+        const ranges = [...(tracked ? [range] : []), ...(show !== "planned" ? [pastRange] : [])];
+        const low = Math.min(available, ...ranges.map(({ min }) => min));
+        const high = Math.max(available, crossed ? floor : available, ...ranges.map(({ max }) => max));
+        const scale = balanceScale(low, high, lineWidth, lineWidth < 40 ? 6 : 12);
+        const points = marks.map((mark) => ({ ...mark, x: scale(mark.amount) }));
+        const now = points.find((point) => point.tone === "now");
+        const past = points.filter((point) => point.tone === "past");
+        const opening = data.stats.opening === null ? null : scale(data.stats.opening);
+        return {
+            points: points.filter((point) => point.tone !== "past"),
+            past: hasPast ? balancePath(now ? [...past, now] : past, opening, isTodayMonth ? null : lineHeight) : "",
+            ahead: balances ? balancePath(points.filter((point) => point.tone !== "past"), isTodayMonth ? null : scale(data.stats.start), lineHeight) : "",
+            floor: crossed && balances ? scale(floor) : null,
+            floorTop: now?.y ?? 0,
+        };
+    });
 </script>
 
 {#snippet rowView(entry: RowEntry)}
@@ -130,7 +161,6 @@
         divider={entry.divider}
         balance={entry.balance}
         balanceTone={entry.tone}
-        thread={entry.thread}
         selected={selectedIds.has(entry.row.id)}
         busy={busyId === entry.row.id}
         highlighted={hoveredDate === entry.row.date || hoveredId === entry.row.id}
@@ -144,7 +174,7 @@
     />
 {/snippet}
 
-<section class="month" class:empty aria-label={title}>
+<section class="month" class:empty bind:this={section} aria-label={title}>
     <header class="month-head" data-month-head>
         <h3 class="stor-title-2 month-title">{title}</h3>
         {#if !data}
@@ -181,25 +211,61 @@
             {/if}
         {/each}
     {/if}
+    {#if balances || hasPast}
+        <div class="line" data-balance aria-hidden="true" bind:clientWidth={lineWidth} bind:clientHeight={lineHeight}>
+            {#if line}
+                <svg width={lineWidth} height={lineHeight}>
+                    {#if line.floor !== null}<path class="floor" d="M{line.floor} {line.floorTop}V{lineHeight}" />{/if}
+                    {#if line.past}<path class="run past" d={line.past} />{/if}
+                    {#if line.ahead}<path class="run" class:quiet={empty} d={line.ahead} />{/if}
+                    {#each line.points as point (point.y)}
+                        <circle class={point.tone} cx={point.x} cy={point.y} r={point.tone === "default" ? 3.2 : 4.6} />
+                    {/each}
+                </svg>
+            {/if}
+        </div>
+    {/if}
 </section>
 
 <style>
-    .month { position: relative; padding: 0 0.5rem 0.5rem; }
+    /* The line's place, shared with the rows, which leave a column free for it. */
+    .month {
+        --month-inset: 0.5rem;
+        --line-width: clamp(5rem, 10cqi, 8rem);
+        --line-right: 13.75rem;
+        --line-space: 0rem;
+        position: relative;
+        padding: 0 var(--month-inset) 0.5rem;
+    }
+    /* Above the sticky heading, so the line runs through it; heading text keeps to the left. */
+    .line { position: absolute; z-index: 3; top: 0; right: calc(var(--month-inset) + var(--line-right)); bottom: 0; width: var(--line-width); pointer-events: none; }
+    .line svg { position: absolute; inset: 0; overflow: visible; }
+    .line path { fill: none; stroke-linecap: round; }
+    .run { stroke: var(--stor-action); stroke-width: 1.7; }
+    /* Worked back from today, not recorded. */
+    .run.past { stroke-width: 2.2; stroke-dasharray: 0.1 5; opacity: 0.8; }
+    /* Nothing is planned here, so the balance is only carried over. */
+    .run.quiet { stroke-width: 1.5; stroke-dasharray: 2 5; opacity: 0.75; }
+    .floor { stroke: var(--stor-border-strong); stroke-width: 1; stroke-dasharray: 2 4; }
+    .line circle { fill: var(--stor-surface); stroke: var(--stor-action); stroke-width: 1.7; }
+    .line circle:is(.low, .below, .now) { stroke: var(--stor-surface); stroke-width: 2; }
+    .line circle.low { fill: var(--stor-action); }
+    .line circle.below { fill: var(--stor-warning); }
+    .line circle.now { fill: var(--stor-now); }
     .month-head {
         position: sticky;
         top: 0;
         z-index: 2;
         display: flex;
         align-items: baseline;
-        justify-content: space-between;
-        gap: 0.75rem;
+        gap: 0.875rem;
         margin: 0;
         padding: 0.625rem 0;
         background: var(--stor-surface);
     }
     .empty .month-head { position: relative; padding-top: 0.75rem; opacity: 0.7; }
     .month-title { margin: 0; color: var(--stor-ink); white-space: nowrap; }
-    .month-stats { font-size: var(--stor-text-small); line-height: var(--stor-text-small-line); color: var(--stor-muted-text); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .month-stats { overflow: hidden; min-width: 0; text-overflow: ellipsis; font-size: var(--stor-text-small); line-height: var(--stor-text-small-line); color: var(--stor-muted-text); white-space: nowrap; font-variant-numeric: tabular-nums; }
     .month-stats b { font-weight: 600; color: var(--stor-ink); }
     .month-stats b.income { color: var(--stor-positive); }
     .in-out { display: none; }
@@ -224,10 +290,21 @@
     }
     .today-line b { font-weight: 600; }
     .today-available { margin-left: auto; font-variant-numeric: tabular-nums; }
+    @container finance-ledger (max-width: 850px) {
+        .month { --line-width: 4.5rem; --line-right: 11.5rem; }
+    }
+    /* The narrowest list has the line at its right edge, past the amounts. */
+    @media (max-width: 639px) {
+        .month { --line-width: 1.875rem; --line-right: 0.375rem; }
+        .month { --line-space: 1.75rem; }
+        :global([data-phone-balance="off"]) .month { --line-space: 0rem; }
+        .today-line { padding-inline: 0.625rem calc(0.625rem + var(--line-space)); }
+    }
     /* Phones name the month in the toolbar above the list, so headers here only divide months. */
     @media (max-width: 767px) {
-        .month { padding-inline: 0; }
-        .month-head { position: relative; padding: 0.875rem 0.75rem 0.5rem; }
+        .month { --month-inset: 0rem; }
+        .month-head { position: relative; padding: 0.875rem calc(0.625rem + var(--line-space)) 0.5rem 0.625rem; }
+        .count { display: none; }
         .month-title { font-size: var(--stor-text-title-3); line-height: var(--stor-text-title-3-line); }
     }
 </style>

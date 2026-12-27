@@ -118,6 +118,48 @@ describe('a plan a bank row looks like it paid', () => {
     });
 });
 
+describe('the balance before today', () => {
+    const assets: Asset[] = [{ id: 'csob', amount: 50_000, link: 'bank', account_kind: 'current' }];
+    const rows: Row[] = [
+        { id: 'salary', amount: 40_000, date: '2026-09-28', status: 'archived', category: 'income' },
+        { id: 'rent', amount: -15_000, date: '2026-11-05', status: 'archived', category: 'housing' },
+        { id: 'move', amount: -9_000, date: '2026-11-06', status: 'archived', category: 'transfer' },
+        { id: 'food', amount: -1_000, date: '2026-11-06', status: 'archived', category: 'food' },
+        { id: 'today', amount: -500, date: TODAY, status: 'archived', category: 'food' },
+        { id: 'early', amount: -3_000, date: '2026-11-25', status: 'archived', category: 'other' },
+        { id: 'plan', amount: -2_000, date: '2026-11-26' },
+    ];
+
+    it('is worked back from today, leaving out transfers and rows done ahead of their day', async () => {
+        const { timeline } = open(assets, rows);
+        const november = await timeline.getRows({ today: TODAY, start: '2026-11-01', end: '2026-11-30', show: 'all' });
+        expect(november.map((row) => [row.id, row.pastBalance, row.balanceAfter])).toEqual([
+            ['rent', 51_500, null],
+            ['move', null, null],
+            ['food', 50_500, null],
+            ['today', 50_000, null],
+            ['early', null, null],
+            ['plan', null, 48_000],
+        ]);
+        const september = await timeline.getRows({ today: TODAY, start: '2026-09-01', end: '2026-09-30', show: 'done' });
+        expect(september.map((row) => row.pastBalance)).toEqual([66_500]);
+    });
+
+    it('enters each month where the one before it ended, from the first payment on', async () => {
+        const { timeline } = open(assets, rows);
+        const months = await timeline.getMonths({ today: TODAY, from: '2026-08-01', to: '2026-12-31', show: 'all' });
+        expect(months.map((month) => [month.month, month.opening])).toEqual([
+            ['2026-08', null], ['2026-09', null], ['2026-10', 66_500], ['2026-11', 66_500], ['2026-12', null],
+        ]);
+        expect(await timeline.getPastRange({ today: TODAY })).toEqual({ min: 50_000, max: 66_500 });
+    });
+
+    it('stays at the money available when nothing has happened yet', async () => {
+        const { timeline } = open(assets, []);
+        expect(await timeline.getPastRange({ today: TODAY })).toEqual({ min: 50_000, max: 50_000 });
+    });
+});
+
 describe('a move between own accounts', () => {
     const assets: Asset[] = [
         { id: 'csob', amount: 30_000, link: 'bank', account_kind: 'current' },

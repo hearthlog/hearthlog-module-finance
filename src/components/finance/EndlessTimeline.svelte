@@ -23,6 +23,7 @@
         floor,
         available,
         range,
+        pastRange,
         flow = null,
         selectedIds,
         busyId = null,
@@ -47,8 +48,10 @@
         bounds: MonthBounds;
         floor: number;
         available: number;
-        /** One scale for the balance line down the ledger, across every plan. */
+        /** The lowest and highest balance ahead, so every month draws the line on one scale. */
         range: BalanceRange;
+        /** The same for the past year, worked back from today. */
+        pastRange: BalanceRange;
         /** All of today's month, done and planned, for its heading. */
         flow?: MonthFlow | null;
         selectedIds: Set<string>;
@@ -160,6 +163,7 @@
             {floor}
             {available}
             {range}
+            {pastRange}
             {flow}
             {selectedIds}
             {busyId}
