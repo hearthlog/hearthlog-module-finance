@@ -217,8 +217,9 @@
 
 <CommandConfirmDialog
     show={confirmDelete}
-    title="Delete transaction"
-    message={`Delete “${name}”?`}
+    title={`Delete “${name}”?`}
+    message={`${planned ? "Planned for" : "Done"} ${format(day, "EEE d MMM yyyy")} · ${formatMoney(row.amount, { signed: true })}`}
+    confirmLabel="Delete"
     onConfirm={async () => {
         confirmDelete = false;
         await onDelete?.(row);
@@ -243,6 +244,8 @@
     .timeline-row:hover,
     .timeline-row.highlighted { background: var(--stor-surface-hover); }
     .timeline-row.selected { background: var(--stor-selected); }
+    /* Joined to the side panel it has half the width: the balance line steps aside for the name. */
+    .timeline-row:global([data-stor-joined]) { grid-template-columns: 2rem 3.25rem 2.125rem minmax(0, 1fr) auto 0 auto 2.25rem; }
     .timeline-row.flash { animation: row-flash 1.8s ease-out; }
     @keyframes row-flash {
         from { background-color: var(--stor-selected); }

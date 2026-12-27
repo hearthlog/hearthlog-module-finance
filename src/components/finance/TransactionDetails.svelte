@@ -1,6 +1,7 @@
 <script lang="ts">
     import { queryDatabase, type Asset, type Counterparty, type Transaction } from '@hearthlog/sdk/data';
     import { notify } from '@hearthlog/sdk/runtime';
+    import { Select } from '@hearthlog/sdk/ui';
     import { bankLabels } from '../../finance/bank-details.js';
     import { directory, fold, linked, partyCandidates } from '../../finance/history.js';
     import { normalizeAccount } from '../../finance/account-keys.js';
@@ -33,6 +34,13 @@
     const suggestions = $derived(
         row && !form.counterparty_id ? parties.active.filter((p) => partyCandidates(p, [row], assets).length) : [],
     );
+    const id = $props.id();
+    const unassigned = { value: '', label: 'Unassigned' };
+    const partyOptions = $derived([
+        unassigned,
+        ...parties.active.map((p) => ({ value: p.id, label: [p.name, p.accounts].filter(Boolean).join(' ') })),
+        ...(form.newParty && form.counterparty_id ? [{ value: form.counterparty_id, label: form.newParty.name || 'New counterparty' }] : []),
+    ]);
     const details = $derived(Object.entries(bankLabels) as [keyof typeof bankLabels, string][]);
     const account = $derived(normalizeAccount(row?.bank_account));
     const transferNote = $derived(row?.transfer_note);
@@ -101,20 +109,23 @@
     }
 </script>
 
-<div class="fh max-md:order-5">
+<div class="fh">
     <div class="fh-grid">
-        <label
-            >My account<select bind:value={form.asset_id} disabled={!!row?.bank_ref || !!(row && linked(row))}>
-                <option value="">Unassigned</option>
-                {#each assets as asset}<option value={asset.id}>{asset.name}</option>{/each}
-            </select></label
-        >
-        <label
-            >Counterparty<select value={selected?.id || form.counterparty_id || ''} onchange={(e) => selectParty(e.currentTarget.value)}>
-                <option value="">Unassigned</option>
-                {#each parties.active as p}<option value={p.id}>{p.name} {p.accounts}</option>{/each}
-            </select></label
-        >
+        <div>
+            <label for="{id}-account">My account</label>
+            <Select
+                id="{id}-account"
+                value={form.asset_id || ''}
+                placeholder="Unassigned"
+                options={[unassigned, ...assets.map((asset) => ({ value: asset.id, label: asset.name }))]}
+                disabled={!!row?.bank_ref || !!(row && linked(row))}
+                onValueChange={(value) => (form.asset_id = value)}
+            />
+        </div>
+        <div>
+            <label for="{id}-party">Counterparty</label>
+            <Select id="{id}-party" value={selected?.id || form.counterparty_id || ''} placeholder="Unassigned" options={partyOptions} onValueChange={selectParty} />
+        </div>
         {#if form.newParty}
             <label>New counterparty<input required maxlength="160" bind:value={form.newParty.name} /></label>
             <label>Account or IBAN<input bind:value={form.newParty.accounts} /></label>
