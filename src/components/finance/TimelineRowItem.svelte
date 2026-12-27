@@ -15,8 +15,6 @@
         /** `new` for a bank row nobody has looked at yet. */
         review?: string;
     };
-    /** This row's stretch of the balance line, as shares of its width: entering from above, at the row, leaving below. */
-    export type BalanceThread = { from: number; at: number; to: number; floor: number | null };
     export type BalanceTone = "default" | "low" | "below";
 </script>
 
@@ -42,7 +40,6 @@
         divider = false,
         balance = null,
         balanceTone = "default",
-        thread = null,
         selected = false,
         busy = false,
         highlighted = false,
@@ -62,8 +59,6 @@
         /** The running balance after this row, for plans. */
         balance?: number | null;
         balanceTone?: BalanceTone;
-        /** Drawn beside the balance when the ledger has room for its columns. */
-        thread?: BalanceThread | null;
         selected?: boolean;
         busy?: boolean;
         highlighted?: boolean;
@@ -147,7 +142,7 @@
             <SyncStateBadge entityId={`transaction:${row.id}`} />
         </span>
         {#if row.paused}
-            <span class="category paid-note"><IconCheck class="h-3.5 w-3.5 shrink-0" /><span class="paid-text">Looks paid · not counted until you decide</span></span>
+            <span class="category paid-note"><IconCheck class="h-3.5 w-3.5 shrink-0" /><span class="paid-text">Looks paid<span class="paid-why">{" · not counted until you decide"}</span></span></span>
         {:else}
             <span class="category">
                 {#if planned}
@@ -170,15 +165,6 @@
             </span>
         {/if}
     </div>
-    {#if thread}
-        <span class="thread" aria-hidden="true">
-            <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-                {#if thread.floor !== null}<path class="floor" d="M{thread.floor} 0V100" />{/if}
-                <path d="M{thread.from} 0Q{thread.at} 12.5 {thread.at} 50T{thread.to} 100" />
-            </svg>
-            {#if balance !== null}<i class={balanceTone} style:left="{thread.at}%"></i>{/if}
-        </span>
-    {/if}
     <div class="cell-end">
         {#if row.paused && plans}
             <CommandOnly>
@@ -242,8 +228,8 @@
 <style>
     .timeline-row {
         display: grid;
-        /* Fixed space for figures keeps the balance line continuous across different amounts. */
-        grid-template-columns: 2rem 3.25rem 2.125rem minmax(0, 1fr) auto clamp(5rem, 10cqi, 8rem) 10rem 2.25rem;
+        /* The graph column stays free for the balance line MonthSection draws, so figures keep a fixed width. */
+        grid-template-columns: 2rem 3.25rem 2.125rem minmax(0, 1fr) auto var(--line-width) 10rem 2.25rem;
         grid-template-areas: "check date tile main actions graph amount menu";
         align-items: center;
         column-gap: 0.625rem;
@@ -356,32 +342,14 @@
     }
     .done-button:hover { box-shadow: var(--stor-control-shadow-hover); }
     .done-button:disabled { opacity: 0.45; }
-    .thread { grid-area: graph; position: relative; align-self: stretch; pointer-events: none; }
-    .thread svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-    .thread path { fill: none; stroke: var(--stor-action); stroke-opacity: 0.75; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-    .thread .floor { stroke: var(--stor-border-strong); stroke-opacity: 1; stroke-width: 1; stroke-dasharray: 2 4; }
-    .thread i {
-        position: absolute;
-        top: 50%;
-        width: 7px;
-        height: 7px;
-        border: 1.5px solid var(--stor-action);
-        border-radius: 50%;
-        background: var(--stor-surface);
-        transform: translate(-50%, -50%);
-    }
-    .thread i:is(.low, .below) { width: 9px; height: 9px; background: var(--stor-action); }
-    .thread i.below { border-color: var(--stor-warning); background: var(--stor-warning); }
-
     @container finance-ledger (max-width: 850px) {
         .timeline-row {
-            grid-template-columns: 2rem 2.5rem 2rem minmax(0, 1fr) auto auto 2.25rem;
-            grid-template-areas: "check date tile main actions amount menu";
+            grid-template-columns: 2rem 2.5rem 2rem minmax(0, 1fr) auto var(--line-width) 8rem 2.25rem;
+            grid-template-areas: "check date tile main actions graph amount menu";
             column-gap: 0.5rem;
         }
-        .thread { display: none; }
         .paused {
-            grid-template-areas: "check date tile main main amount menu" "check date tile actions actions actions menu";
+            grid-template-areas: "check date tile main main graph amount menu" "check date tile actions actions graph . menu";
         }
         .paused .cell-end { justify-content: start; padding-bottom: 0.375rem; }
     }
@@ -389,7 +357,7 @@
         .timeline-row {
             grid-template-columns: 2rem 1.875rem minmax(0, 1fr) auto;
             grid-template-areas: "date tile main amount";
-            padding-inline: 0.625rem;
+            padding-inline: 0.625rem calc(0.625rem + var(--line-space));
             column-gap: 0.5rem;
         }
         .paused, .markable {
@@ -409,7 +377,7 @@
         .amount { font-size: 13px; }
         .balance { font-size: 11px; }
         .plan-label { position: absolute; clip-path: inset(50%); }
-        .paid-text { white-space: normal; }
+        .paid-why { position: absolute; clip-path: inset(50%); }
         .paid-button, .done-button { min-height: 2.25rem; }
         .name-line { flex-wrap: wrap; row-gap: 0; }
         .new-dot + .name { max-width: calc(100% - 1rem); }

@@ -18,6 +18,7 @@ export interface FinancePageData {
     outlook: TimelineOutlook;
     /** Lowest and highest balance over all history and every plan: one fixed scale. */
     range: BalanceRange;
+    pastRange: BalanceRange;
     /** Projected day-end balance points from today forward for the compact runway sparkline. */
     runway: RunwayPoint[];
     /** Current month's non-transfer income and expense totals for the flow pulse. */
@@ -48,6 +49,7 @@ function emptyData(year: number, month: number): FinancePageData {
         today: '',
         outlook: { available: 0, low: { amount: 0, date: '' }, end: 0, endDate: null, lastDone: null },
         range: { min: 0, max: 0 },
+        pastRange: { min: 0, max: 0 },
         runway: [],
         monthFlow: { income: 0, expense: 0 },
         categoryActuals: {},
@@ -107,8 +109,9 @@ const loadData = async (
     const [{ assets, assetsSum, connections, mails }, result] = await Promise.all([
         assetsReady,
         queryDatabase(async (repositories) => {
-            const [overview, monthFlow, budgetPlans, categoryActuals] = await Promise.all([
+            const [overview, pastRange, monthFlow, budgetPlans, categoryActuals] = await Promise.all([
                 repositories.timeline.getOverview({ today }),
+                repositories.timeline.getPastRange({ today }),
                 repositories.timeline.getMonthFlow({ today, month: currentMonth }),
                 isBudgetTab ? repositories.budgets.getPlans() : Promise.resolve([] as BudgetPlanSummary[]),
                 isBudgetTab ? repositories.timeline.getCategoryActuals({ today, month: currentMonth }) : Promise.resolve({} as CategoryActuals),
@@ -120,7 +123,7 @@ const loadData = async (
                     repositories.budgets.getPlanItems(selectedPlan.id, 'expense', expenseSort),
                 ])
                 : [[], []];
-            return { ...overview, monthFlow, categoryActuals, budgetPlans, budgetIncomeItems, budgetExpenseItems, selectedPlanId: selectedPlan ? selectedPlan.id : null };
+            return { ...overview, pastRange, monthFlow, categoryActuals, budgetPlans, budgetIncomeItems, budgetExpenseItems, selectedPlanId: selectedPlan ? selectedPlan.id : null };
         }),
     ]);
 

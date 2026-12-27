@@ -29,6 +29,7 @@
         onFloorChange,
         onJump,
         onUpdateAssets,
+        sheet = false,
     }: {
         assets: Asset[];
         assetsSum: number;
@@ -39,10 +40,12 @@
         runway?: RunwayPoint[];
         floor: number;
         onFloorChange: (value: number) => void;
-        /** Scrolls the list to a day named in the panel. */
-        onJump: (date: string) => void;
+        /** Scrolls the list to a day named in the panel. Not in the phone sheet, which stays over the list. */
+        onJump?: (date: string) => void;
         /** Opens every hand-kept balance in one sheet. */
         onUpdateAssets?: () => void;
+        /** The panel's content on its own, for the sheet the phone's top bar opens. */
+        sheet?: boolean;
     } = $props();
 
     let open = $state(false);
@@ -100,87 +103,98 @@
     }
 </script>
 
-<Popover.Root bind:open>
-    <Popover.Trigger class="finance-accounts-trigger" data-testid="finance-accounts">
-        {#if below}
-            <span class="warn">Lowest {formatAmount(outlook.low.amount)}, {shortDay(outlook.low.date)}</span>
-        {:else if stale}
-            <span class="stale-dot {overview.tone}" title={overview.stamp}></span>
+{#snippet content()}
+    <div class="acct-list">
+    {#each accounts as account (account.id)}
+        <button
+            type="button"
+            class="acct-row"
+            class:frozen={account.frozen}
+            onclick={() => openAccountItem(account)}
+        >
+            <BankMark mark={account.bank?.mark ?? ""} />
+            <span class="acct-info">
+                <span class="acct-name">{account.name}</span>
+                <span class="acct-sub {account.tone}">
+                    {#if account.tone === "stale" || account.tone === "dead"}
+                        <span class="dot"></span>{account.stamp}
+                    {:else}
+                        {account.detail}
+                    {/if}
+                </span>
+            </span>
+            <span class="acct-bal" class:neg={account.available < 0}>
+                <DataValue>{formatAmount(account.available)}</DataValue><small>Kč</small>
+            </span>
+        </button>
+    {:else}
+        <p class="empty-copy">No accounts or assets yet.</p>
+    {/each}
+    </div>
+
+    <CommandOnly>
+        <div class="actions">
+            <button type="button" class="foot-btn" onclick={() => leave(() => (linking = true))}>Link bank</button>
+            <button type="button" class="foot-btn" onclick={() => leave(() => (addingAsset = true))}>Add asset</button>
+            {#if onUpdateAssets && handKept > 1}
+                <button type="button" class="foot-btn quiet" onclick={() => leave(onUpdateAssets)}>Edit all</button>
+            {/if}
+            {#if import.meta.env.DEV}
+                {#await import("../../dev/DevBankPanel.svelte") then dev}
+                    <dev.default />
+                {/await}
+            {/if}
+        </div>
+    </CommandOnly>
+
+    <RunwaySparkline points={runway} {outlook} {today} {floor} compact />
+    <div class="ahead">
+        <button type="button" class="line" disabled={!onJump || !outlook.low.date || outlook.low.date === today} onclick={() => leave(() => onJump?.(outlook.low.date))}>
+            <span>Lowest{outlook.low.date ? `, ${shortDay(outlook.low.date)}` : ""}</span><b class:below>{formatAmount(outlook.low.amount)} Kč</b>
+        </button>
+        {#if outlook.endDate}
+            {@const endDate = outlook.endDate}
+            <button type="button" class="line" disabled={!onJump} onclick={() => leave(() => onJump?.(endDate))}>
+                <span>After last plan, {shortDay(endDate)}</span><b>{formatAmount(outlook.end)} Kč</b>
+            </button>
         {/if}
-        <span>{accounts.length} {accounts.length === 1 ? "account" : "accounts"}</span>
-        <b><DataValue>{formatAmount(outlook.available)}</DataValue> Kč</b>
-        <IconChevronDown class="h-4 w-4" />
-    </Popover.Trigger>
-    <Popover.Portal>
-        <Popover.Content side="bottom" align="end" sideOffset={6} collisionPadding={12} class="finance-accounts-panel" aria-label="Accounts">
-            <div class="acct-list">
-            {#each accounts as account (account.id)}
-                <button
-                    type="button"
-                    class="acct-row"
-                    class:frozen={account.frozen}
-                    onclick={() => openAccountItem(account)}
-                >
-                    <BankMark mark={account.bank?.mark ?? ""} />
-                    <span class="acct-info">
-                        <span class="acct-name">{account.name}</span>
-                        <span class="acct-sub {account.tone}">
-                            {#if account.tone === "stale" || account.tone === "dead"}
-                                <span class="dot"></span>{account.stamp}
-                            {:else}
-                                {account.detail}
-                            {/if}
-                        </span>
-                    </span>
-                    <span class="acct-bal" class:neg={account.available < 0}>
-                        <DataValue>{formatAmount(account.available)}</DataValue><small>Kč</small>
-                    </span>
-                </button>
-            {:else}
-                <p class="empty-copy">No accounts or assets yet.</p>
-            {/each}
-            </div>
+        <label class="line">
+            <span>Warn me below</span>
+            <input
+                inputmode="numeric"
+                autocomplete="off"
+                value={formatAmount(floor)}
+                onchange={(event) => commitFloor(event.currentTarget)}
+                onkeydown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+            />
+        </label>
+    </div>
+{/snippet}
 
-            <CommandOnly>
-                <div class="actions">
-                    <button type="button" class="foot-btn" onclick={() => leave(() => (linking = true))}>Link bank</button>
-                    <button type="button" class="foot-btn" onclick={() => leave(() => (addingAsset = true))}>Add asset</button>
-                    {#if onUpdateAssets && handKept > 1}
-                        <button type="button" class="foot-btn quiet" onclick={() => leave(onUpdateAssets)}>Edit all</button>
-                    {/if}
-                    {#if import.meta.env.DEV}
-                        {#await import("../../dev/DevBankPanel.svelte") then dev}
-                            <dev.default />
-                        {/await}
-                    {/if}
-                </div>
-            </CommandOnly>
-
-            <RunwaySparkline points={runway} {outlook} {today} {floor} compact />
-            <div class="ahead">
-                <button type="button" class="line" disabled={!outlook.low.date || outlook.low.date === today} onclick={() => leave(() => onJump(outlook.low.date))}>
-                    <span>Lowest{outlook.low.date ? `, ${shortDay(outlook.low.date)}` : ""}</span><b class:below>{formatAmount(outlook.low.amount)} Kč</b>
-                </button>
-                {#if outlook.endDate}
-                    {@const endDate = outlook.endDate}
-                    <button type="button" class="line" onclick={() => leave(() => onJump(endDate))}>
-                        <span>After last plan, {shortDay(endDate)}</span><b>{formatAmount(outlook.end)} Kč</b>
-                    </button>
-                {/if}
-                <label class="line">
-                    <span>Warn me below</span>
-                    <input
-                        inputmode="numeric"
-                        autocomplete="off"
-                        value={formatAmount(floor)}
-                        onchange={(event) => commitFloor(event.currentTarget)}
-                        onkeydown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
-                    />
-                </label>
-            </div>
-        </Popover.Content>
-    </Popover.Portal>
-</Popover.Root>
+{#if sheet}
+    <div class="sheet">
+        <p class="total"><span>Available now</span><b><DataValue>{formatAmount(outlook.available)}</DataValue> Kč</b></p>
+        {@render content()}
+    </div>
+{:else}
+    <Popover.Root bind:open>
+        <Popover.Trigger class="finance-accounts-trigger" data-testid="finance-accounts">
+            {#if below}
+                <span class="warn">Lowest {formatAmount(outlook.low.amount)}, {shortDay(outlook.low.date)}</span>
+            {:else if stale}
+                <span class="stale-dot {overview.tone}" title={overview.stamp}></span>
+            {/if}
+            <span>{accounts.length} {accounts.length === 1 ? "account" : "accounts"}</span>
+            <b><DataValue>{formatAmount(outlook.available)}</DataValue> Kč</b>
+            <IconChevronDown class="h-4 w-4" />
+        </Popover.Trigger>
+        <Popover.Portal>
+            <Popover.Content side="bottom" align="end" sideOffset={6} collisionPadding={12} class="finance-accounts-panel" aria-label="Accounts">
+                {@render content()}
+            </Popover.Content>
+        </Popover.Portal>
+    </Popover.Root>
+{/if}
 
 <LinkBankDrawer show={linking} {assets} {connections} {mails} {today} {assetsSum} onClose={() => (linking = false)} />
 
@@ -299,6 +313,15 @@
         font-size: 12.5px;
         color: var(--stor-muted-text);
     }
+
+    .total { display: flex; min-height: 44px; align-items: center; justify-content: space-between; font-size: 15px; color: var(--stor-muted-text); font-variant-numeric: tabular-nums; }
+    .total b { font-weight: 650; color: var(--stor-ink); }
+    .sheet :is(.acct-name, .acct-bal) { font-size: 15px; }
+    .sheet .acct-sub { font-size: 12.5px; }
+    .sheet .acct-row { min-height: 56px; }
+    .sheet .foot-btn { height: 40px; padding: 0 14px; font-size: 14px; }
+    .sheet .line { min-height: 44px; font-size: 15px; }
+    .sheet .line input { min-height: 36px; font-size: 16px; }
 
     .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 14px; }
     .foot-btn {

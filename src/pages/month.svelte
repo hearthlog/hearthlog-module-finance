@@ -25,9 +25,7 @@
     import { CommandOnly } from "@hearthlog/sdk/ui";
     import { MobilePageAction } from "@hearthlog/sdk/ui";
     import BudgetPlans from "../components/finance/BudgetPlans.svelte";
-    import FinanceReadout from "../components/finance/FinanceReadout.svelte";
     import AccountsPanel from "../components/finance/AccountsPanel.svelte";
-    import RunwaySparkline from "../components/finance/RunwaySparkline.svelte";
     import EndlessTimeline from "../components/finance/EndlessTimeline.svelte";
     import TransactionSelectionBar from "../components/finance/TransactionSelectionBar.svelte";
     import { TimelineMonths } from "../components/finance/timeline-months.svelte.js";
@@ -40,6 +38,7 @@
     import type { Transaction } from "@hearthlog/sdk/data";
     import { additions, metadata, createTransactionDraft, formatDayRange, type TransactionDraft } from "../components/finance/transaction-draft.js";
     import IconPlus from "~icons/mdi/plus";
+    import IconSearch from "~icons/mdi/magnify";
     import IconTune from "~icons/mdi/tune-variant";
     import IconChevronRight from "~icons/mdi/chevron-right";
     import { MediaQuery } from "svelte/reactivity";
@@ -312,10 +311,10 @@
     }
 
     // ---------------------------------------------------------------- phones
-    // Below 768 px the list is the page: one figure in the top bar, the rest in the Outlook sheet,
+    // Below 768 px the list is the page: one figure in the top bar, the rest in the Accounts sheet,
     // filters behind the options button, and rows without checkboxes until press and hold.
     const phone = new MediaQuery("max-width: 767px");
-    let phoneBalance = $state(false);
+    let phoneBalance = $state(true);
     let optionsOpen = $state(false);
     let assetsSheetOpen = $state(false);
     /** Selecting on a phone: entered by press and hold or Select, left by clearing. */
@@ -394,6 +393,14 @@
     let historyIds = $state<string[]>([]);
     let historyParty = $state("");
     let historyQuery = $state("");
+
+    let searchInput = $state<HTMLInputElement>();
+    /** Phones keep the search field away until it is asked for. */
+    async function startPhoneSearch(): Promise<void> {
+        openHistory("Search");
+        await tick();
+        searchInput?.focus();
+    }
 
     function openHistory(tab: string, ids: string[] = [], party = "") {
         clearSelection();
@@ -850,7 +857,7 @@
 <div class="flex min-h-0 flex-col {isBudgetTab ? 'lg:h-full' : 'h-full'}">
     <PageHeader title="Finance" class="stor-module-header shrink-0 max-md:sr-only" tabs={financeNavigation}>
         {#if !isBudgetTab}
-            <!-- Phones have the glance figure in the top bar and its Outlook sheet instead. -->
+            <!-- Phones have the glance figure in the top bar and its Accounts sheet instead. -->
             {#if !phone.current}
                 <AccountsPanel
                     assets={view.assets}
@@ -888,17 +895,6 @@
     {:else}
         <div class="flex min-h-0 flex-1 flex-col gap-2 px-2.5 pt-1 pb-2 md:pt-0 sm:gap-3 sm:px-3 sm:pb-3">
             <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2 sm:gap-3">
-                <!-- Compact mobile runway preview card -->
-                <div class="stor-panel shrink-0 px-3 py-2 md:hidden">
-                    <div class="mb-1 flex items-center justify-between text-[11px] text-[var(--stor-muted-text)]">
-                        <span>Runway ahead</span>
-                        <span class="font-semibold tabular-nums {view.outlook.low.amount < floor ? 'text-[var(--stor-negative)]' : 'text-[var(--stor-positive)]'}">
-                            Low {formatAmount(view.outlook.low.amount)} Kč
-                        </span>
-                    </div>
-                    <RunwaySparkline points={view.runway} outlook={view.outlook} {today} {floor} compact />
-                </div>
-
                 <div class="flex min-h-[18rem] flex-1 flex-col gap-2 sm:gap-3 lg:min-h-0">
                     <div class="hidden shrink-0 md:block lg:hidden">{@render financePeriod()}</div>
                     <!-- The list opens where the applied data says, so it waits for it. -->
@@ -917,8 +913,8 @@
                             use:longPress={{ selector: "[data-row-id]", onLongPress: startSelecting }}
                             onclickcapture={selectingClick}
                         >
-                            <!-- Phones: the month in view, what needs sorting, and the options; the list does the rest. -->
-                            <div class="flex h-12 shrink-0 items-center gap-1.5 pl-2 pr-1 md:hidden">
+                            <!-- Phones: the month in view, what needs sorting, search and the options in one row; the list does the rest. -->
+                            <div class="{historyTab ? 'hidden' : 'flex'} h-12 shrink-0 items-center gap-1 pl-2 pr-1 md:hidden">
                                 <MonthNavigator
                                     year={year}
                                     month={month}
@@ -931,7 +927,7 @@
                                     class="min-w-0"
                                 />
                                 {#if view.review.pending > 0}
-                                    <button type="button" class="ml-auto h-8 shrink-0 rounded-full bg-[var(--stor-accent-soft)] px-3 text-[12.5px] font-semibold text-[var(--stor-accent-text)]" onclick={() => (reviewOpen = true)}>{view.review.pending} to review</button>
+                                    <button type="button" class="ml-auto h-8 shrink-0 rounded-full bg-[var(--stor-accent-soft)] px-3 text-[12.5px] font-semibold text-[var(--stor-accent-text)]" aria-label="{view.review.pending} to review" onclick={() => (reviewOpen = true)}>{view.review.pending}<span class="max-[379px]:hidden">{" to review"}</span></button>
                                 {:else if uncategorized > 0}
                                     <CommandOnly>
                                         <button type="button" class="ml-auto h-8 shrink-0 rounded-full bg-[var(--stor-warning-soft)] px-3 text-[12.5px] font-semibold text-[var(--stor-warning)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--stor-focus)]" onclick={openSort}>{uncategorized} to sort</button>
@@ -939,21 +935,29 @@
                                 {/if}
                                 <button
                                     type="button"
-                                    class="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[var(--stor-muted-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--stor-focus)] {view.review.pending > 0 || uncategorized > 0 ? '' : 'ml-auto'}"
+                                    class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[var(--stor-muted-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--stor-focus)] {view.review.pending > 0 || uncategorized > 0 ? '' : 'ml-auto'}"
+                                    aria-label="Search transactions"
+                                    onclick={() => void startPhoneSearch()}
+                                >
+                                    <IconSearch class="h-5 w-5" />
+                                </button>
+                                <button
+                                    type="button"
+                                    class="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[var(--stor-muted-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--stor-focus)]"
                                     aria-label="List options"
                                     aria-haspopup="dialog"
                                     data-testid="finance-list-options"
                                     onclick={() => (optionsOpen = true)}
                                 >
                                     <IconTune class="h-5 w-5" />
-                                    {#if show !== "all" || phoneBalance}<span class="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--stor-action)]" aria-hidden="true"></span>{/if}
+                                    {#if show !== "all"}<span class="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--stor-action)]" aria-hidden="true"></span>{/if}
                                 </button>
                             </div>
                             {#if !selectingNow}
-                                <div class="fh shrink-0">
+                                <div class="fh shrink-0 {historyTab ? '' : 'max-md:hidden'}">
                                     <div class="fh-bar fh-search">
                                         {#if !historyTab}<div class="hidden lg:block">{@render showFilter()}</div>{/if}
-                                        <input type="search" aria-label="Search transaction history" placeholder="Search payments, accounts, VS…" bind:value={historyQuery}
+                                        <input bind:this={searchInput} type="search" aria-label="Search transaction history" placeholder="Search payments, accounts, VS…" bind:value={historyQuery}
                                             onkeydown={(event) => {
                                                 if (event.key === "Escape" && !historyQuery) {
                                                     event.currentTarget.blur();
@@ -1008,6 +1012,7 @@
                                             floor={floor}
                                             available={view.outlook.available}
                                             range={view.range}
+                                            pastRange={view.pastRange}
                                             flow={show === "all" && fullyApplied ? view.monthFlow : null}
                                             selectedIds={selectedIds}
                                             busyId={busyId}
@@ -1042,17 +1047,19 @@
         {/if}
     </MobilePageAction>
 
-    <PhoneGlance label={glance.label} value={glance.value} unit="Kč" tone={glance.tone} title="Outlook">
-        <FinanceReadout
-            onUpdateAssets={() => (assetsSheetOpen = true)}
-            outlook={view.outlook}
-            runway={view.runway}
-            today={today}
-            floor={floor}
+    <PhoneGlance label={glance.label} value={glance.value} unit="Kč" tone={glance.tone} title="Accounts">
+        <AccountsPanel
+            sheet
             assets={view.assets}
+            assetsSum={view.assetsSum}
             connections={view.connections}
             mails={view.mails}
+            {today}
+            outlook={view.outlook}
+            runway={view.runway}
+            {floor}
             onFloorChange={changeFloor}
+            onUpdateAssets={() => (assetsSheetOpen = true)}
         />
     </PhoneGlance>
 
@@ -1077,7 +1084,7 @@
             <button type="button" class="flex min-h-16 items-center gap-3 text-left" role="switch" aria-checked={phoneBalance} onclick={togglePhoneBalance}>
                 <span class="min-w-0 flex-1">
                     <span class="block text-[15px] font-medium text-[var(--stor-ink)]">Running balance</span>
-                    <span class="block text-[12.5px] text-[var(--stor-muted-text)]">The balance after each plan and each month's figures</span>
+                    <span class="block text-[12.5px] text-[var(--stor-muted-text)]">The balance after each plan, its line down the list and each month's figures</span>
                 </span>
                 <span class="relative h-[30px] w-12 shrink-0 rounded-full transition-colors {phoneBalance ? 'bg-[var(--stor-action)]' : 'bg-[var(--stor-surface-well)] shadow-[inset_0_0_0_1.5px_var(--stor-field-line)]'}" aria-hidden="true">
                     <span class="absolute top-[3px] h-6 w-6 rounded-full bg-white shadow transition-[left] {phoneBalance ? 'left-[21px]' : 'left-[3px]'}"></span>

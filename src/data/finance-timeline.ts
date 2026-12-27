@@ -12,8 +12,12 @@ import type { TimelineKind, TimelineSection, TimelineShow } from '../finance/tim
  * Balance model: current assets plus every plan. A plan is an active row
  * dated today or later. A row is done once it is marked done or its day has
  * passed: done rows are history that assets already reflect, so they never
- * move a balance. Balances therefore exist from today on only; after the last
- * plan they stay constant.
+ * move a balance ahead. After the last plan the balance stays constant.
+ *
+ * Past balances are not stored. They are worked back from today's assets by
+ * undoing the done rows up to today, so a payment missing from the list shifts
+ * everything before it. They are only drawn as the dotted line, never shown as
+ * a figure. Rows marked done ahead of their day are left out of it.
  *
  * Two kinds of plan stay in the list but move no balance (see `counting.ts`):
  * a transfer between the user's own accounts, and a paused plan, one a bank row
@@ -33,6 +37,8 @@ export interface TimelineRow {
     section: TimelineSection;
     /** Running balance after this row for plans that move it; null for done rows, transfers and paused plans. */
     balanceAfter: number | null;
+    /** Balance after this done row, worked back from today; null for plans, transfers and rows done ahead of their day. */
+    pastBalance: number | null;
     /** A plan a bank row looks like it paid: shown dimmed, out of the forecast until confirmed or declined. */
     paused: boolean;
     /** The account the row belongs to; empty for rows kept by hand. */
@@ -54,6 +60,8 @@ export interface TimelineMonth {
     start: number;
     /** Projected balance after the month's plans. */
     end: number;
+    /** Balance entering the month, worked back from today; null after today's month and when nothing happened before it. */
+    opening: number | null;
 }
 
 export interface TimelineOutlook {
@@ -133,12 +141,18 @@ function baseCtes(session: ReadModelSession, today: string): RawBuilder<unknown>
         counted AS (
             SELECT * FROM typed WHERE kind = 'planned' AND transfer = 0 AND paused = 0
         ),
+        past AS (
+            SELECT * FROM typed WHERE kind = 'done' AND transfer = 0 AND day <= ${today}
+        ),
         asset_total AS (
             SELECT COALESCE(SUM(amount + COALESCE(overdraft, 0)), 0) AS amount
             FROM ${session.table('assets')} AS assets
             WHERE asset_type = 'asset'
         )`;
 }
+
+/** A year back is enough to scale the line; older balances may run along its edge. */
+const PAST_RANGE = '-12 months';
 
 /** End-of-day balances on every day with plans. Must follow `WITH`. */
 function dayEndCtes(session: ReadModelSession, today: string): RawBuilder<unknown> {
@@ -164,7 +178,7 @@ export function createTimelineRepository(session: ReadModelSession) {
             const result = await withTimeout(
                 session.execute(sql<{
                     id: string; name: string; amount: unknown; date: string; category: string; status: string;
-                    kind: TimelineKind; section: unknown; balance_after: unknown; first_of_day: unknown; is_low: unknown; paused: unknown; asset_id: unknown; review: unknown;
+                    kind: TimelineKind; section: unknown; balance_after: unknown; past_balance: unknown; first_of_day: unknown; is_low: unknown; paused: unknown; asset_id: unknown; review: unknown;
                 }>`
                     WITH ${baseCtes(session, today)},
                     running AS (
@@ -177,6 +191,17 @@ export function createTimelineRepository(session: ReadModelSession) {
                             ROW_NUMBER() OVER (PARTITION BY day ORDER BY created_at DESC, id DESC) AS from_day_end
                         FROM counted
                         WHERE day <= max(${lowThrough}, ${end})
+                    ),
+                    past_running AS (
+                        SELECT
+                            id,
+                            (SELECT amount FROM asset_total)
+                                - COALESCE((SELECT SUM(amount) FROM past WHERE day > ${end}), 0)
+                                - COALESCE(SUM(amount) OVER (
+                                    ORDER BY day DESC, created_at DESC, id DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+                                ), 0) AS past_balance
+                        FROM past
+                        WHERE day >= ${start} AND day <= ${end}
                     ),
                     low_day AS (
                         SELECT day FROM running
@@ -204,6 +229,7 @@ export function createTimelineRepository(session: ReadModelSession) {
                         placed.asset_id,
                         placed.review,
                         running.balance_after,
+                        past_running.past_balance,
                         ROW_NUMBER() OVER (
                             PARTITION BY placed.section, placed.day ORDER BY placed.created_at, placed.id
                         ) = 1 AS first_of_day,
@@ -211,6 +237,7 @@ export function createTimelineRepository(session: ReadModelSession) {
                             THEN 1 ELSE 0 END AS is_low
                     FROM placed
                     LEFT JOIN running ON running.id = placed.id
+                    LEFT JOIN past_running ON past_running.id = placed.id
                     ORDER BY placed.section, placed.day, placed.created_at, placed.id
                     ${limit ? sql`LIMIT ${limit}` : sql``}
                 `),
@@ -227,6 +254,7 @@ export function createTimelineRepository(session: ReadModelSession) {
                 kind: row.kind,
                 section: toNumber(row.section) as TimelineSection,
                 balanceAfter: toNullableNumber(row.balance_after),
+                pastBalance: toNullableNumber(row.past_balance),
                 paused: toNumber(row.paused) === 1,
                 assetId: String(row.asset_id ?? ''),
                 review: String(row.review ?? ''),
@@ -244,7 +272,7 @@ export function createTimelineRepository(session: ReadModelSession) {
         async getMonths(options: { today: string; from: string; to: string; show?: TimelineShow }): Promise<TimelineMonth[]> {
             const { today, from, to, show = 'planned' } = options;
             const result = await withTimeout(
-                session.execute(sql<{ month: string; income: unknown; expense: unknown; start_balance: unknown; end_balance: unknown }>`
+                session.execute(sql<{ month: string; income: unknown; expense: unknown; start_balance: unknown; end_balance: unknown; opening: unknown }>`
                     WITH RECURSIVE ${baseCtes(session, today)},
                     months(month) AS (
                         SELECT substr(${from}, 1, 7)
@@ -273,7 +301,11 @@ export function createTimelineRepository(session: ReadModelSession) {
                         ), 0) AS start_balance,
                         (SELECT amount FROM asset_total) + COALESCE((
                             SELECT SUM(amount) FROM counted WHERE substr(day, 1, 7) <= months.month
-                        ), 0) AS end_balance
+                        ), 0) AS end_balance,
+                        CASE WHEN months.month <= substr(${today}, 1, 7) AND months.month > (SELECT substr(MIN(day), 1, 7) FROM past)
+                            THEN (SELECT amount FROM asset_total) - COALESCE((
+                                SELECT SUM(amount) FROM past WHERE substr(day, 1, 7) >= months.month
+                            ), 0) END AS opening
                     FROM months
                     LEFT JOIN month_flows ON month_flows.month = months.month
                     ORDER BY months.month
@@ -287,6 +319,7 @@ export function createTimelineRepository(session: ReadModelSession) {
                 expense: toNumber(month.expense),
                 start: toNumber(month.start_balance),
                 end: toNumber(month.end_balance),
+                opening: toNullableNumber(month.opening),
             }));
         },
 
@@ -335,6 +368,33 @@ export function createTimelineRepository(session: ReadModelSession) {
                 `),
                 DB_TIMEOUT_MS,
                 'Timeline range query timed out',
+            );
+            const row = result.rows[0];
+            return { min: toNumber(row?.min_balance), max: toNumber(row?.max_balance) };
+        },
+
+        /** Lowest and highest end-of-day balance of the past year, worked back from what is available now. */
+        async getPastRange(options: { today: string }): Promise<BalanceRange> {
+            const { today } = options;
+            const result = await withTimeout(
+                session.execute(sql<{ min_balance: unknown; max_balance: unknown }>`
+                    WITH ${baseCtes(session, today)},
+                    past_days AS (
+                        SELECT day, SUM(amount) AS amount FROM past WHERE day >= date(${today}, ${PAST_RANGE}) GROUP BY day
+                    ),
+                    past_end AS (
+                        SELECT (SELECT amount FROM asset_total) - COALESCE(SUM(amount) OVER (
+                            ORDER BY day DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+                        ), 0) AS balance
+                        FROM past_days
+                    )
+                    SELECT
+                        COALESCE((SELECT MIN(balance) FROM past_end), amount) AS min_balance,
+                        COALESCE((SELECT MAX(balance) FROM past_end), amount) AS max_balance
+                    FROM asset_total
+                `),
+                DB_TIMEOUT_MS,
+                'Timeline past range query timed out',
             );
             const row = result.rows[0];
             return { min: toNumber(row?.min_balance), max: toNumber(row?.max_balance) };
