@@ -4,6 +4,7 @@
 
     import TransactionDetails from "./TransactionDetails.svelte";
     import type { Asset } from "@hearthlog/sdk/data";
+    import { categoryColor, categoryIcon } from "../../finance/category-icons.js";
     import { Drawer } from "@hearthlog/sdk/ui";
     import { AmountField, Button, Field } from "@hearthlog/sdk/ui";
     import { DatePicker } from "@hearthlog/sdk/ui";
@@ -281,8 +282,19 @@
     }
 </script>
 
+{#snippet identity()}
+    {@const Icon = categoryIcon(initialDraft.category)}
+    <div class="flex min-w-0 items-center gap-3" data-motion-destination={initialDraft.id}>
+        <span data-motion-mark aria-hidden="true" class="grid h-9 w-9 shrink-0 place-items-center rounded-[34%] text-white" style:background={categoryColor(initialDraft.category)}>
+            <Icon class="h-[18px] w-[18px]" />
+        </span>
+        <span data-motion-label class="truncate text-sm font-semibold text-[var(--stor-ink)]">{initialDraft.name || "Untitled"}</span>
+    </div>
+{/snippet}
+
 <Drawer
     {show}
+    lead={initialDraft.id ? identity : undefined}
     title={initialDraft.id ? "Edit transaction" : initialDraft.status === "archived" ? "Record past transaction" : "New transaction"}
     {onClose}
 >

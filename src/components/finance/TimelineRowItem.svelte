@@ -22,7 +22,7 @@
     import { DropdownMenu } from "bits-ui";
     import { format, parseISO } from "date-fns";
     import { categoryLabel } from "../../finance/categories.js";
-    import { categoryIcon } from "../../finance/category-icons.js";
+    import { categoryColor, categoryIcon } from "../../finance/category-icons.js";
     import { planActions, rowAccounts } from "../../finance/account-context.js";
     import { formatMoney } from "@hearthlog/sdk/format";
     import IconClock from "~icons/mdi/clock-outline";
@@ -112,6 +112,7 @@
     class:markable
     class:is-today={row.date === today}
     data-row-id={row.id}
+    data-motion-source={row.id}
     data-kind={row.kind}
     data-date={row.date}
     role="group"
@@ -133,12 +134,12 @@
     <div class="cell-date" aria-hidden="true">
         {#if firstOfDay}<b class="daynum">{format(day, "d")}</b><span>{format(day, "EEE")}</span>{/if}
     </div>
-    <span class="tile" data-category={row.category} aria-hidden="true"><Icon class="h-[18px] w-[18px]" /></span>
-    <button type="button" class="cell-main" onclick={() => onEdit?.(row)}>
+    <span class="tile" data-motion-mark style:background={categoryColor(row.category)} data-category={row.category} aria-hidden="true"><Icon class="h-[18px] w-[18px]" /></span>
+    <button type="button" class="cell-main" data-motion-trigger onclick={() => onEdit?.(row)}>
         <span class="sr-only">{format(day, "EEE d MMM yyyy")}</span>
         <span class="name-line">
             {#if unreviewed}<span class="new-dot" title="From the bank, not reviewed yet"></span>{/if}
-            <span class="name">{name}</span>
+            <span class="name" data-motion-label>{name}</span>
             <SyncStateBadge entityId={`transaction:${row.id}`} />
         </span>
         {#if row.paused}
@@ -274,19 +275,7 @@
         aspect-ratio: 1;
         border-radius: 34%;
         color: white;
-        background: #666976;
     }
-    .tile[data-category="income"] { background: #178566; }
-    .tile[data-category="housing"] { background: #b85b25; }
-    .tile[data-category="food"] { background: #398457; }
-    .tile[data-category="transport"] { background: #3372b3; }
-    .tile[data-category="subscriptions"] { background: #6554b5; }
-    .tile[data-category="health"] { background: #ad4560; }
-    .tile[data-category="shopping"] { background: #a5653d; }
-    .tile[data-category="leisure"] { background: #8754b5; }
-    .tile[data-category="kids"] { background: #257681; }
-    .tile[data-category="gifts"] { background: #a14681; }
-    .tile[data-category="transfer"] { background: #486288; }
     .cell-main {
         grid-area: main;
         display: flex;
