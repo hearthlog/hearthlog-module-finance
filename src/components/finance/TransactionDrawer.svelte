@@ -19,11 +19,11 @@
     import { categoryLabel, TRANSACTION_CATEGORIES } from "../../finance/categories.js";
     import { categorySource, suggestCategoriesDetailed, type CategorySuggestion } from "../../finance/category-suggestions.js";
     import { isAiCapabilityEnabled } from "@hearthlog/sdk/runtime";
-    import { canMarkHappened, defaultHappened, expandDraft, formatDayRange, isDoneAhead, isRepeatDays, MAX_REPEAT_DAYS, resolveDraftStatus, type TransactionDraft } from "./transaction-draft.js";
+    import { canMarkHappened, defaultHappened, expandDraft, formatDayRange, isDoneAhead, isRepeatDays, MAX_REPEAT_DAYS, resolveDraftStatus, type DraftRow, type TransactionDraft } from "./transaction-draft.js";
     import { appClock } from "@hearthlog/sdk/runtime";
     import { formatMoney } from "@hearthlog/sdk/format";
     import { addDays, format, parseISO } from "date-fns";
-    import { tick } from "svelte";
+    import { tick, untrack } from "svelte";
     import { queryDatabase } from "@hearthlog/sdk/data";
     import IconChevronDown from "~icons/mdi/chevron-down";
     import IconCalendar from "~icons/mdi/calendar-month-outline";
@@ -35,6 +35,7 @@
         onClose,
         onSave,
         onDelete,
+        onDraft,
     }: {
         show: boolean;
         initialDraft: TransactionDraft;
@@ -46,6 +47,8 @@
         onSave: (drafts: TransactionDraft[]) => Promise<void>;
         /** Deletes the transaction being edited. */
         onDelete?: () => Promise<void>;
+        /** What a new transaction holds so far, for its row in the list. */
+        onDraft?: (draft: Omit<DraftRow, "id">) => void;
     } = $props();
 
     let confirmDelete = $state(false);
@@ -193,6 +196,19 @@
             allCategories = false;
             resetSuggestion();
         }
+    });
+
+    $effect(() => {
+        if (!show || initialDraft.id) return;
+        const amount = Math.abs(Number(form.amount)) || 0;
+        const draft = {
+            name: form.name.trim(),
+            amount: form.direction === "expense" ? -amount : amount,
+            date: form.dueDate,
+            category: form.category,
+            status: resolvedStatus,
+        };
+        untrack(() => onDraft?.(draft));
     });
 
     // The categories used most in the last 90 days for this direction, counted in SQL.

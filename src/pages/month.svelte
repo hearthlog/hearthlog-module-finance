@@ -38,7 +38,7 @@
     import { commandAvailability } from "@hearthlog/sdk/runtime";
     import TransactionHistory from "../components/finance/TransactionHistory.svelte";
     import type { Transaction } from "@hearthlog/sdk/data";
-    import { additions, metadata, createTransactionDraft, formatDayRange, type TransactionDraft } from "../components/finance/transaction-draft.js";
+    import { additions, metadata, createTransactionDraft, formatDayRange, type DraftRow, type TransactionDraft } from "../components/finance/transaction-draft.js";
     import IconPlus from "~icons/mdi/plus";
     import IconSearch from "~icons/mdi/magnify";
     import IconTune from "~icons/mdi/tune-variant";
@@ -434,6 +434,29 @@
     /** New transactions keep their events until saved, so retrying the same save stays idempotent. */
     let pendingAdd: { key: string; submissionId: string; extras: ReturnType<typeof additions>; events: AddTransactionEvent[] } | null = null;
 
+    // A new transaction has a row in the list from the start, and the side panel grows from it. Phones have a sheet.
+    const desktop = new MediaQuery("min-width: 1024px");
+    let draftRow = $state.raw<DraftRow | null>(null);
+    const adding = $derived(drawerOpen && !drawerDraft.id);
+    /** Set while a saved transaction's own row is still being read, so its place in the list does not close up. */
+    let landing = $state(false);
+    const listDraft = $derived(desktop.current && !historyTab && (adding || landing) ? draftRow : null);
+
+    /** The form changed. A row that moved to a month the list has not drawn takes the list there. */
+    function followDraft(next: Omit<DraftRow, "id">): void {
+        if (!draftRow) return;
+        // While a date is typed the field is empty or in year 2 for a moment; the row stays on its last day.
+        const date = next.date >= "1900" ? next.date : draftRow.date;
+        const moved = date !== draftRow.date;
+        draftRow = { ...next, date, id: draftRow.id };
+        if (moved) void showDraft();
+    }
+
+    async function showDraft(): Promise<void> {
+        await tick();
+        if (listDraft && !document.querySelector("[data-panel-draft]")) timeline?.scrollToDate(listDraft.date);
+    }
+
     function loadTransactionDrawer(): Promise<void> {
         transactionDrawerLoadPromise ??= import("../components/finance/TransactionDrawer.svelte").then((module) => {
             TransactionDrawer = module.default;
@@ -445,7 +468,17 @@
         readingRow++;
         drawerDraft = next;
         pendingAdd = null;
+        landing = false;
+        draftRow = next.id ? null : {
+            id: crypto.randomUUID(),
+            name: "",
+            amount: 0,
+            date: next.dueDate,
+            category: next.category,
+            status: next.dueDate < today ? "archived" : next.status,
+        };
         drawerOpen = true;
+        if (draftRow) void showDraft();
         void loadTransactionDrawer();
     }
 
@@ -614,15 +647,18 @@
                 const key = JSON.stringify(drafts, (field, value) => field === "attachment" ? value?.id : value);
                 if (pendingAdd?.key !== key) {
                     const timestamp = Date.now();
+                    // Another try with other values is another transaction.
+                    if (pendingAdd && draftRow) draftRow = { ...draftRow, id: crypto.randomUUID() };
+                    const firstId = draftRow?.id ?? crypto.randomUUID();
                     pendingAdd = {
                         key,
                         submissionId: crypto.randomUUID(),
                         extras: additions(next),
-                        events: drafts.map((draft) => ({
+                        events: drafts.map((draft, index) => ({
                             id: crypto.randomUUID(),
                             type: "TRANSACTION_ADDED",
                             timestamp,
-                            payload: { id: crypto.randomUUID(), name: draft.name, amount: Number(draft.amount), due_date: draft.dueDate, transaction_category: draft.category, transaction_status: draft.status, ...metadata(draft), ...sourceOf(draft) },
+                            payload: { id: index === 0 ? firstId : crypto.randomUUID(), name: draft.name, amount: Number(draft.amount), due_date: draft.dueDate, transaction_category: draft.category, transaction_status: draft.status, ...metadata(draft), ...sourceOf(draft) },
                         } satisfies AddTransactionEvent)),
                     };
                 }
@@ -630,7 +666,10 @@
                 const ids = pendingAdd.events.map((event) => event.payload.id);
                 await refreshFinanceData();
                 pendingAdd = null;
-                flash(ids[0]);
+                if (listDraft && showsKind(show, kindOf(next.status, next.dueDate))) {
+                    landing = true;
+                    setTimeout(() => { landing = false; }, 2000);
+                } else flash(ids[0]);
                 if (ids.length === 1) {
                     savedNotice(next.status === "archived" ? "Transaction recorded as done" : "Transaction planned", next.dueDate, kindOf(next.status, next.dueDate));
                 } else {
@@ -1065,6 +1104,8 @@
                                             busyId={busyId}
                                             flashId={flashId}
                                             hoveredId={hoveredId}
+                                            draft={listDraft}
+                                            {adding}
                                             revision={revision}
                                             onSelect={selectRow}
                                             onEdit={(row) => void editById(row.id)}
@@ -1181,6 +1222,7 @@
             onClose={() => drawerOpen = false}
             onSave={saveTransaction}
             onDelete={deleteFromDrawer}
+            onDraft={followDraft}
         />
     {/if}
 </CommandOnly>

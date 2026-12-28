@@ -6,9 +6,10 @@
     import { formatAmount } from "@hearthlog/sdk/format";
     import { balancePath, balanceScale } from "../../finance/balance-line.js";
     import TimelineRowItem, { type BalanceTone, type RowLike } from "./TimelineRowItem.svelte";
+    import type { DraftRow } from "./transaction-draft.js";
     import type { MonthData } from "./timeline-months.svelte.js";
 
-    type RowEntry = { type: "row"; key: string; row: TimelineRow; divider: boolean; balance: number | null; tone: BalanceTone };
+    type RowEntry = { type: "row"; key: string; row: TimelineRow; divider: boolean; balance: number | null; tone: BalanceTone; draft?: boolean };
     type Entry = RowEntry | { type: "today"; key: string };
 
     let {
@@ -26,6 +27,8 @@
         flashId = null,
         hoveredId = null,
         hoveredDate = null,
+        draft = null,
+        adding = false,
         onSelect,
         onEdit,
         onMarkDone,
@@ -47,6 +50,8 @@
         flashId?: string | null;
         hoveredId?: string | null;
         hoveredDate?: string | null;
+        draft?: DraftRow | null;
+        adding?: boolean;
         onSelect: (row: RowLike, selected: boolean) => void;
         onEdit: (row: RowLike) => void;
         onMarkDone: (row: RowLike) => void | Promise<void>;
@@ -78,7 +83,11 @@
             result.push({ type: "today", key: "today" });
             lastDate = null;
         };
-        for (const row of data.rows) {
+        // The new transaction goes last on its day, where the saved row will be; once that row is here, it is the one.
+        const drafted = draft && !data.rows.some((row) => row.id === draft.id) ? draftRow(draft) : null;
+        const before = drafted ? data.rows.findIndex((row) => row.section > drafted.section || (row.section === drafted.section && row.date > drafted.date)) : -1;
+        const rows = drafted ? data.rows.toSpliced(before < 0 ? data.rows.length : before, 0, drafted) : data.rows;
+        for (const row of rows) {
             // Below Today: plans, and rows marked done ahead of their day.
             if (row.section === 1) placeToday();
             const entry: RowEntry = {
@@ -87,6 +96,7 @@
                 row,
                 divider: row.firstOfDay && lastDate !== null,
                 balance: row.balanceAfter,
+                draft: row === drafted,
                 tone: row.isLow && row.balanceAfter !== null ? (row.balanceAfter < floor ? "below" : "low") : "default",
             };
             lastDate = row.date;
@@ -96,6 +106,26 @@
         return { entries: result };
     });
     const entries = $derived(layout.entries);
+
+    /** The new transaction as a row of this month, with the balance it would leave. */
+    function draftRow(item: DraftRow): TimelineRow {
+        const section = item.status === "archived" && item.date <= today ? 0 : 1;
+        const sameSection = (data?.rows ?? []).filter((row) => row.section === section && row.date <= item.date);
+        const last = sameSection.findLast((row) => row.balanceAfter !== null)?.balanceAfter;
+        const start = last ?? (isTodayMonth ? available : data?.stats.start ?? available);
+        return {
+            ...item,
+            kind: item.status === "archived" || item.date < today ? "done" : "planned",
+            section,
+            balanceAfter: section === 1 && item.status === "active" && balances ? start + item.amount : null,
+            pastBalance: null,
+            paused: false,
+            assetId: "",
+            review: "",
+            firstOfDay: !sameSection.some((row) => row.date === item.date),
+            isLow: false,
+        };
+    }
 
     const empty = $derived(!!data && data.rows.length === 0 && !isTodayMonth);
     const count = $derived(data?.rows.length ?? 0);
@@ -118,7 +148,8 @@
     $effect(() => {
         const rows = new Map<string, Omit<Mark, "y">>();
         for (const entry of entries) {
-            if (entry.type !== "row") continue;
+            // The line runs through saved rows only.
+            if (entry.type !== "row" || entry.draft) continue;
             if (entry.balance !== null) rows.set(entry.key, { amount: entry.balance, tone: entry.tone });
             else if (entry.row.pastBalance !== null) rows.set(entry.key, { amount: entry.row.pastBalance, tone: "past" });
         }
@@ -165,6 +196,8 @@
         busy={busyId === entry.row.id}
         highlighted={hoveredDate === entry.row.date || hoveredId === entry.row.id}
         flash={flashId === entry.row.id}
+        draft={entry.draft}
+        panelDraft={adding && entry.row.id === draft?.id}
         {onSelect}
         {onEdit}
         {onMarkDone}

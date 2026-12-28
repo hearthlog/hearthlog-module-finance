@@ -31,6 +31,7 @@
     import { CommandConfirmDialog } from "@hearthlog/sdk/ui";
     import { SyncStateBadge } from "@hearthlog/sdk/ui";
     import IconCheck from "~icons/mdi/check";
+    import IconPlus from "~icons/mdi/plus";
     import IconDots from "~icons/mdi/dots-horizontal";
 
     let {
@@ -44,6 +45,8 @@
         busy = false,
         highlighted = false,
         flash = false,
+        draft = false,
+        panelDraft = false,
         onSelect,
         onEdit,
         onMarkDone,
@@ -63,6 +66,10 @@
         busy?: boolean;
         highlighted?: boolean;
         flash?: boolean;
+        /** A new transaction still being typed: it shows what is known so far and has no controls. */
+        draft?: boolean;
+        /** The side panel grows from this row (`data-panel-draft`). */
+        panelDraft?: boolean;
         onSelect?: (row: RowLike, selected: boolean) => void;
         onEdit?: (row: RowLike) => void;
         onMarkDone?: (row: RowLike) => void | Promise<void>;
@@ -78,11 +85,12 @@
     const markable = $derived(planned && row.date === today);
     /** Only a row done ahead of its day can go back to plans; earlier days are done by date. */
     const restorable = $derived(row.kind === "done" && row.date >= today);
-    const name = $derived(row.name || "Untitled");
-    const Icon = $derived(categoryIcon(row.category));
+    const name = $derived(row.name || (draft ? "New transaction" : "Untitled"));
+    const uncategorized = $derived(draft && row.category === "unknown");
+    const Icon = $derived(uncategorized ? IconPlus : categoryIcon(row.category));
     const accounts = rowAccounts();
     const account = $derived(row.assetId ? accounts().get(row.assetId) ?? null : null);
-    const metadata = $derived([categoryLabel(row.category), account?.name].filter(Boolean).join(" · "));
+    const metadata = $derived([uncategorized ? "No category yet" : categoryLabel(row.category), account?.name].filter(Boolean).join(" · "));
     const unreviewed = $derived(row.review === "new");
     const plans = planActions();
     let deciding = $state(false);
@@ -110,17 +118,20 @@
     class:highlighted
     class:flash
     class:markable
+    class:draft
     class:is-today={row.date === today}
     data-row-id={row.id}
     data-motion-source={row.id}
     data-kind={row.kind}
     data-date={row.date}
+    data-panel-draft={panelDraft ? `${row.date}:${row.kind}` : undefined}
+    aria-hidden={draft || undefined}
     role="group"
     aria-label={name}
     onmouseenter={() => onHover?.(row)}
     onmouseleave={() => onHover?.(null)}
 >
-    <div class="cell-check" data-row-check>
+    {#if !draft}<div class="cell-check" data-row-check>
         <label class="check-hit">
             <input
                 type="checkbox"
@@ -130,16 +141,16 @@
                 onchange={(event) => onSelect?.(row, event.currentTarget.checked)}
             />
         </label>
-    </div>
+    </div>{/if}
     <div class="cell-date" aria-hidden="true">
         {#if firstOfDay}<b class="daynum">{format(day, "d")}</b><span>{format(day, "EEE")}</span>{/if}
     </div>
-    <span class="tile" data-motion-mark style:background={categoryColor(row.category)} data-category={row.category} aria-hidden="true"><Icon class="h-[18px] w-[18px]" /></span>
-    <button type="button" class="cell-main" data-motion-trigger onclick={() => onEdit?.(row)}>
+    <span class="tile" class:open={uncategorized} data-motion-mark style:background={uncategorized ? undefined : categoryColor(row.category)} data-category={row.category} aria-hidden="true"><Icon class="h-[18px] w-[18px]" /></span>
+    <button type="button" class="cell-main" data-motion-trigger tabindex={draft ? -1 : undefined} onclick={() => onEdit?.(row)}>
         <span class="sr-only">{format(day, "EEE d MMM yyyy")}</span>
         <span class="name-line">
             {#if unreviewed}<span class="new-dot" title="From the bank, not reviewed yet"></span>{/if}
-            <span class="name" data-motion-label>{name}</span>
+            <span class="name" class:blank={draft && !row.name} data-motion-label>{name}</span>
             <SyncStateBadge entityId={`transaction:${row.id}`} />
         </span>
         {#if row.paused}
@@ -158,7 +169,7 @@
         {/if}
     </button>
     <div class="cell-amount">
-        <span class="amount" class:income={row.amount > 0}>{formatMoney(row.amount, { signed: true })}</span>
+        <span class="amount" class:income={row.amount > 0} class:blank={draft && row.amount === 0}>{formatMoney(row.amount, { signed: row.amount !== 0 })}</span>
         {#if balance !== null}
             <span class="balance {balanceTone}" title={balanceTitle} data-balance>
                 <span class="sr-only">{balanceTitle}</span>
@@ -174,7 +185,7 @@
                     <button type="button" class="paid-button" disabled={deciding} onclick={() => void decide(false)}>Not this one</button>
                 </span>
             </CommandOnly>
-        {:else if markable}
+        {:else if markable && !draft}
             <CommandOnly>
                 <button type="button" class="done-button" disabled={busy} aria-label={`Mark ${name} done`} onclick={() => void onMarkDone?.(row)}>
                     <IconCheck class="h-3.5 w-3.5" />Done
@@ -183,7 +194,7 @@
         {/if}
     </div>
     <div class="cell-menu">
-        <CommandOnly>
+        {#if !draft}<CommandOnly>
             <DropdownMenu.Root>
                 <DropdownMenu.Trigger
                     class="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--stor-muted-text)] hover:bg-[var(--stor-surface-muted)] hover:text-[var(--stor-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--stor-focus)] disabled:opacity-40"
@@ -211,7 +222,7 @@
                     </DropdownMenu.Content>
                 </DropdownMenu.Portal>
             </DropdownMenu.Root>
-        </CommandOnly>
+        </CommandOnly>{/if}
     </div>
 </div>
 
@@ -279,6 +290,9 @@
         border-radius: 34%;
         color: white;
     }
+    .tile.open { color: var(--stor-muted-text); box-shadow: inset 0 0 0 1.5px var(--stor-field-line); }
+    .draft { pointer-events: none; }
+    .timeline-row .blank { color: var(--stor-faint-text); font-weight: 500; }
     .cell-main {
         grid-area: main;
         display: flex;
