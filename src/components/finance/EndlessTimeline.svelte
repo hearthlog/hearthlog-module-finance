@@ -6,6 +6,7 @@
     import { MONTH_SPAN, type MonthBounds, type TimelineShow } from "../../finance/timeline.js";
     import MonthSection from "./MonthSection.svelte";
     import type { RowLike } from "./TimelineRowItem.svelte";
+    import type { DraftRow } from "./transaction-draft.js";
     import type { TimelineMonths } from "./timeline-months.svelte.js";
     import { DataPlaceholder } from "@hearthlog/sdk/ui";
 
@@ -30,6 +31,8 @@
         flashId = null,
         hoveredId = null,
         hoveredDate = null,
+        draft = null,
+        adding = false,
         revision,
         onSelect,
         onEdit,
@@ -59,6 +62,10 @@
         flashId?: string | null;
         hoveredId?: string | null;
         hoveredDate?: string | null;
+        /** A new transaction, in the list where it will land, whatever the filter shows. */
+        draft?: DraftRow | null;
+        /** Its form is open, so the side panel grows from its row. */
+        adding?: boolean;
         /** Changes after a save or a sync; the months on screen then read again. */
         revision?: number;
         onSelect: (row: RowLike, selected: boolean) => void;
@@ -170,6 +177,8 @@
             {flashId}
             {hoveredId}
             {hoveredDate}
+            draft={draft && monthKeyOf(draft.date) === month ? draft : null}
+            {adding}
             {onSelect}
             {onEdit}
             {onMarkDone}

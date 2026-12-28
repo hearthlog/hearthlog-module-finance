@@ -31,6 +31,18 @@ export interface TransactionDraft {
     categorySource?: string;
 }
 
+/** The new transaction as its row in the list shows it while the form is open. */
+export interface DraftRow {
+    /** The id it is saved with, so the saved row takes this one's place. */
+    id: string;
+    name: string;
+    /** Signed. */
+    amount: number;
+    date: string;
+    category: string;
+    status: TransactionDraft["status"];
+}
+
 export function createTransactionDraft(
     dueDate: string,
     transaction?: Transaction,

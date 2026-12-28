@@ -22,7 +22,7 @@
   },
   "peerDependencies": {
     "@hearthlog/contracts": "^0.13.21",
-    "@hearthlog/sdk": "^0.13.42"
+    "@hearthlog/sdk": "^0.13.43"
   },
   "repository": {
     "type": "git",
